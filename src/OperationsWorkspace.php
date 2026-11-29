@@ -267,7 +267,8 @@ final class OperationsWorkspace extends WorkspaceScreen
         }
         unset($operation);
         $tables = [
-            $this->table('工序与产能', ['id' => '工序号', 'label' => '工序名称', 'machine_code' => '机台', 'starts_at' => '计划开始（UTC）',
+            $this->table('工序与产能', ['sequence_no' => '顺序', 'label' => '工序名称', 'center_name' => '工位', 'machine_code' => '机台', 'id' => '工序号',
+                'starts_at' => '计划开始（UTC）',
                 'ends_at' => '计划结束（UTC）', 'standard_seconds' => '标准秒数', 'actual_seconds' => '实绩秒数', 'seconds_gap' => '差异秒数'], $operations),
             $this->table('冻结用料', ['id' => '用料记录', 'code' => '物料', 'plan_milli' => '计划', 'issued_milli' => '已领', 'returned_milli' => '已退',
                 'base_uom' => '基础单位', 'standard_unit_cost_minor' => '标准单价'], $record['materials']),
@@ -353,12 +354,18 @@ final class OperationsWorkspace extends WorkspaceScreen
             ]];
         }
         $vendor = $service->details($id);
+        $materials = $vendor['materials'];
+        foreach ($materials as &$material) {
+            $material['send_return_gap_milli'] = (int) $material['sent_milli'] - (int) $material['returned_milli'];
+        }
+        unset($material);
         return ['title' => $vendor['number'], 'parent' => ['vendors', '委外加工单'], 'links' => [$this->link('生产工单', 'work', (int) $vendor['work_id'])],
             'forms' => $actions->forOrder($vendor),
             'details' => ['加工方' => $vendor['supplier_name'], '合同日期' => $vendor['contract_on']],
             'tables' => [
-                $this->table('加工方物料留存', ['id' => '发料记录', 'lot_code' => '批号', 'sent_milli' => '发料', 'used_milli' => '加工耗用',
-                    'returned_milli' => '已回收', 'loss_milli' => '已报损', 'outside_milli' => '加工方留存', 'last_posted_on' => '最近过账'], $vendor['materials']),
+                $this->table('加工方物料留存', ['lot_code' => '投入批号', 'sent_milli' => '领料', 'returned_milli' => '回料',
+                    'send_return_gap_milli' => '领回差', 'base_uom' => '单位', 'used_milli' => '加工耗用', 'loss_milli' => '已报损',
+                    'outside_milli' => '加工方留存', 'id' => '发料记录', 'last_posted_on' => '最近过账'], $materials) + ['class' => 'vendor-material-balance'],
                 $this->table('回收与损耗', ['id' => '记录号', 'dispatch_id' => '发料记录', 'kind' => '处置', 'qty_milli' => '数量',
                     'posted_on' => '过账日', 'reason' => '处置依据'], $vendor['recoveries']),
                 $this->table('加工费对账', ['id' => '加工费号', 'lot_code' => '完工批号', 'expected_minor' => '合同加工费',

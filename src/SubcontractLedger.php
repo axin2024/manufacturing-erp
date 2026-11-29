@@ -25,7 +25,7 @@ final class SubcontractLedger extends Service
 
     public function balances(int $contract): array
     {
-        return $this->db->rows('SELECT s.*,i.code,l.lot_code,s.sent_milli-s.used_milli-s.returned_milli-s.loss_milli AS outside_milli
+        return $this->db->rows('SELECT s.*,i.code,i.base_uom,l.lot_code,s.sent_milli-s.used_milli-s.returned_milli-s.loss_milli AS outside_milli
             FROM subcontract_materials s JOIN stock_lots l ON l.id=s.lot_id JOIN items i ON i.id=l.item_id
             WHERE s.org_id=? AND s.subcontract_id=? ORDER BY s.id', [$this->scope->org, $contract]);
     }

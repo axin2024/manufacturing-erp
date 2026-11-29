@@ -76,6 +76,8 @@ td a { font-weight: 620; }
 .net-requirements td:first-child { background: var(--paper); font-weight: 650; }
 .net-requirements td:first-child, .net-requirements th:first-child { max-width: 9rem; white-space: normal; }
 .net-requirements a:focus-visible { scroll-margin-inline-start: 9rem; }
+.vendor-material-balance :is(th, td):first-child { max-width: 8rem; white-space: normal; overflow-wrap: anywhere; }
+.vendor-material-balance :is(th, td):nth-child(4) { font-weight: 700; background: var(--paper); }
 .planning-trace p { margin: 0 18px 12px; overflow-wrap: anywhere; }
 .receipt-details :is(th, td):nth-child(-n+3) { padding-inline: 10px; }
 .receipt-details td:nth-child(-n+3) { font-weight: 650; }

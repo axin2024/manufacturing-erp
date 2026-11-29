@@ -151,9 +151,10 @@ final class WorkOrders extends Service
         $this->requireRole('planner', 'production', 'warehouse', 'quality', 'finance', 'buyer');
         $work = (new WorkOrderLedger($this->db, $this->scope))->order($id);
         $work['materials'] = $this->materials($id);
-        $work['operations'] = $this->db->rows('SELECT p.*,s.id AS slot_id,s.starts_at,s.ends_at,m.code AS machine_code,
+        $work['operations'] = $this->db->rows('SELECT p.*,c.name AS center_name,s.id AS slot_id,s.starts_at,s.ends_at,m.code AS machine_code,
             a.actual_seconds,a.starts_at AS actual_starts_at,a.ends_at AS actual_ends_at
-            FROM work_operations p LEFT JOIN operation_slots s ON s.org_id=p.org_id AND s.operation_id=p.id AND s.active=1
+            FROM work_operations p JOIN work_centers c ON c.org_id=p.org_id AND c.id=p.center_id
+            LEFT JOIN operation_slots s ON s.org_id=p.org_id AND s.operation_id=p.id AND s.active=1
             LEFT JOIN operation_actuals a ON a.org_id=p.org_id AND a.operation_id=p.id
             LEFT JOIN machines m ON m.id=s.machine_id WHERE p.org_id=? AND p.work_id=? ORDER BY p.sequence_no', [$this->scope->org, $id]);
         $work['rework_orders'] = $this->db->rows('SELECT id,number,state,qty_milli,produced_milli

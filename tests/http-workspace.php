@@ -152,6 +152,31 @@ $feeResult = $client->post('match-vendor-fee', ['fee' => $receiptResult['body'][
     'amount' => '1.75', 'posted_on' => $day, 'reason' => 'Approved supplier rebate', 'request_key' => 'http-vendor-fee'], $csrf);
 same(-25, $feeResult['body']['variance_minor'], 'Confirmed fee difference remains signed');
 
+$productionEmail = 'workspace-production-' . $tag . '@example.test';
+$master->addMember('Workshop coordinator', $productionEmail, $password, 'production');
+$production = new WebTestClient($base);
+$production->post('login', ['email' => $productionEmail, 'password' => $password], $production->get('/?page=session')['body']['csrf']);
+$workPath = '/?page=work&id=' . $stock['work_id'];
+$workSteps = $production->get($workPath)['body']['tables'][0]['rows'];
+same([1, 2], array_map('intval', array_column($workSteps, 'sequence_no')), 'Frozen work steps preserve their original order');
+same(['总装工位', '负载检测工位'], array_column($workSteps, 'center_name'), 'Each step shows its designated work center');
+same(['ASSEMBLY-1', 'TEST-1'], array_column($workSteps, 'machine_code'), 'Actual reservations still identify the machines separately');
+$vendorPath = '/?page=vendors&id=' . $contract;
+$balance = $production->get($vendorPath)['body']['tables'][0]['rows'][0];
+same([2500, 250, 2250, 2000, 250, 0], array_map(static fn (string $key): int => (int) $balance[$key],
+    ['sent_milli', 'returned_milli', 'send_return_gap_milli', 'used_milli', 'loss_milli', 'outside_milli']),
+    'Physical send-return gap remains distinct from vendor custody after separate consumption and write-off');
+same('ea', $balance['base_uom'], 'The material reconciliation uses the lot item base unit');
+if ($workshopEvidence = getenv('ERP_TEST_WORKSHOP_BROWSER_EVIDENCE')) {
+    $workshopBrowser = proc_open(['python', '-B', __DIR__ . '/workshop-browser.py', $workshopEvidence],
+        [0 => STDIN, 1 => STDOUT, 2 => STDERR], $workshopPipes, dirname(__DIR__),
+        getenv() + ['ERP_BROWSER_EMAIL' => $productionEmail, 'ERP_BROWSER_PASSWORD' => $password,
+            'ERP_BROWSER_WORK_PAGE' => $workPath, 'ERP_BROWSER_VENDOR_WORK_PAGE' => '/?page=work&id=' . $vendorWork,
+            'ERP_BROWSER_VENDOR_PAGE' => $vendorPath]);
+    same(true, is_resource($workshopBrowser), 'Start the workshop order and vendor reconciliation browser check');
+    same(0, proc_close($workshopBrowser), 'Production can verify ordered stations and exact material differences at both widths');
+}
+
 $sourcing = $client->get('/?page=sourcing')['body']['tables'][0]['rows'][0];
 $billId = $client->get('/?page=payables&id=' . $stock['payable_id'])['body']['links'][0]['url'];
 $journals = $client->get('/?page=journals&period=' . $day)['body']['tables'][0]['rows'];
