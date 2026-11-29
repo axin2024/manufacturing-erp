@@ -73,6 +73,72 @@ use ManufacturingErp\WebView;
         <?php endforeach; ?>
     </dl>
 <?php endif; ?>
+<?php if (isset($screen['plan_comparison'])): $compare = $screen['plan_comparison']; ?>
+    <section class="panel plan-compare" id="plan-compare" aria-labelledby="plan-compare-heading" tabindex="-1">
+        <div class="section-title"><h2 id="plan-compare-heading">比较所选缺料的三种供应路径</h2></div>
+        <p>建议 #<?= WebView::e($compare['line']) ?> · <?= WebView::e($compare['plant']) ?> · <?= WebView::e($compare['material']) ?>
+            · <?= WebView::e($compare['quantity']) ?> <?= WebView::e($compare['uom']) ?> · 试排交期 <?= WebView::e($compare['needed']) ?></p>
+        <details><summary>冻结供需校验值</summary><code><?= WebView::e($compare['digest']) ?></code></details>
+        <div class="plan-compare-methods">
+            <?php foreach ($compare['methods'] as $method => $options): ?>
+                <section>
+                    <h3><?= WebView::e($method) ?></h3>
+                    <?php if (!$options): ?><p class="empty">冻结供需中没有可用线路。</p><?php endif; ?>
+                    <?php foreach ($options as $option): ?>
+                        <dl>
+                            <div><dt>供应工厂</dt><dd><?= WebView::e($option['site']) ?></dd></div>
+                            <?php if ($option['reason'] !== null): ?><div><dt>限制</dt><dd><?= WebView::e($option['reason']) ?></dd></div>
+                            <?php else: ?>
+                                <div><dt>预计可用日</dt><dd><?= WebView::e($option['arrival']) ?></dd></div>
+                                <div><dt>到货相对试排交期</dt><dd><?= WebView::e($option['delay']) ?> 天</dd></div>
+                                <?php if ($option['available'] !== null): ?>
+                                    <div><dt>可调量</dt><dd><?= WebView::e($option['available']) ?> <?= WebView::e($compare['uom']) ?></dd></div>
+                                <?php endif; ?>
+                                <div><dt>参考单价</dt><dd><?= WebView::e($option['cost']) ?> <?= WebView::e($compare['currency']) ?></dd></div>
+                                <div><dt>较选中建议单价差</dt><dd><?= WebView::e($option['cost_change']) ?> <?= WebView::e($compare['currency']) ?></dd></div>
+                            <?php endif; ?>
+                        </dl>
+                    <?php endforeach; ?>
+                </section>
+            <?php endforeach; ?>
+        </div>
+    </section>
+<?php endif; ?>
+<?php if (isset($screen['plant_weeks'])): ?>
+    <section class="panel plant-board" aria-labelledby="plant-board-heading">
+        <div class="section-title"><h2 id="plant-board-heading">按工厂与周查看缺口</h2></div>
+        <?php if (!$screen['plant_weeks']): ?><p class="empty">此情景没有待分配需求。</p><?php endif; ?>
+        <?php foreach ($screen['plant_weeks'] as $weeks): ?>
+            <?php foreach ($weeks as $week => $demand): ?>
+                <?php $shortCount = count(array_filter($demand, static fn(array $row): bool => $row['shortage_milli'] > 0)); ?>
+                <details class="plant-week">
+                    <summary>
+                        <strong><?= WebView::e($demand[0]['plant_code']) ?></strong>
+                        <span><?= WebView::e($week) ?> 当周</span>
+                        <span class="status" data-state="<?= $shortCount ? 'pending' : 'completed' ?>"><?= $shortCount ? $shortCount . ' 条缺料' : '无缺料' ?></span>
+                    </summary>
+                    <div class="plant-demand">
+                    <?php foreach ($demand as $entry): ?>
+                        <div class="demand-row">
+                            <strong><?= WebView::e($entry['material_code']) ?></strong>
+                            <span>需求日 <?= WebView::e($entry['needed_on']) ?></span>
+                            <span>需求 <?= WebView::e(WebView::scaled($entry['demand_milli'], 3)) ?></span>
+                            <span>可支配库存 <?= WebView::e(WebView::scaled($entry['available_milli'], 3)) ?></span>
+                            <span>在途覆盖 <?= WebView::e(WebView::scaled($entry['transit_used_milli'], 3)) ?></span>
+                            <span class="status" data-state="<?= $entry['shortage_milli'] > 0 ? 'pending' : 'completed' ?>">
+                                <?= $entry['shortage_milli'] > 0 ? '缺料 −' : '缺口 ' ?><?= WebView::e(WebView::scaled($entry['shortage_milli'], 3)) ?> <?= WebView::e($entry['base_uom']) ?>
+                            </span>
+                            <?php if ($entry['compare_url'] !== null): ?>
+                                <a href="<?= WebView::e($entry['compare_url']) ?>">比较 <?= WebView::e($entry['material_code']) ?> 的路径</a>
+                            <?php endif; ?>
+                        </div>
+                    <?php endforeach; ?>
+                    </div>
+                </details>
+            <?php endforeach; ?>
+        <?php endforeach; ?>
+    </section>
+<?php endif; ?>
 <?php if (($screen['forms'] ?? []) !== []): ?>
     <section class="form-tray" aria-label="可用操作">
         <?php foreach ($screen['forms'] as $form): ?>
@@ -122,10 +188,10 @@ use ManufacturingErp\WebView;
                     <thead><tr><?php foreach ($table['columns'] as $name): ?><th scope="col"><?= WebView::e($name) ?></th><?php endforeach; ?></tr></thead>
                     <tbody>
                     <?php foreach ($table['rows'] as $row): ?>
-                        <tr>
+                        <tr<?php if (isset($row['_anchor'])): ?> id="<?= WebView::e($row['_anchor']) ?>" tabindex="-1"<?php endif; ?>>
                             <?php foreach ($table['columns'] as $key => $name): ?>
                                 <?php $value = WebView::display($key, $row[$key] ?? null); ?>
-                                <td>
+                                <td<?php if (str_ends_with($key, '_milli') || str_ends_with($key, '_minor')): ?> class="numeric"<?php endif; ?>>
                                     <?php if (isset($row['_links'][$key])): ?>
                                         <a href="<?= WebView::e($row['_links'][$key]) ?>"><?= WebView::e($value) ?></a>
                                     <?php elseif ($key === 'state'): ?>

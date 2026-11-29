@@ -41,7 +41,7 @@ final class Identity
             WHERE m.user_id=? AND m.enabled=1 ORDER BY t.name, o.code', [$user]);
     }
 
-    public function scope(int $user, int $organization): Scope
+    public function scope(int $user, int $organization, ?int $plant = null): Scope
     {
         $rows = $this->db->rows('SELECT o.id, o.tenant_id, o.code, o.name, o.currency, u.name AS actor_name, m.role
             FROM memberships m JOIN users u ON u.id=m.user_id AND u.enabled=1
@@ -49,7 +49,7 @@ final class Identity
             WHERE m.user_id=? AND m.org_id=? AND m.enabled=1 ORDER BY m.role', [$user, $organization]);
         Value::assert($rows !== [], '没有此法人账套的访问权限。', 403);
         return new Scope($user, $organization, (int) $rows[0]['tenant_id'], $rows[0]['currency'],
-            $rows[0]['code'], $rows[0]['name'], $rows[0]['actor_name'], array_column($rows, 'role'));
+            $rows[0]['code'], $rows[0]['name'], $rows[0]['actor_name'], array_column($rows, 'role'), $plant);
     }
 
     public function initialize(string $tenantName, string $orgCode, string $orgName, string $currency, string $name,

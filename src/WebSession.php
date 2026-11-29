@@ -77,9 +77,22 @@ final class WebSession
         Value::assert($user !== null, '请先登录。', 401);
         $scope = (new Identity($this->db))->scope($user, $org);
         $_SESSION['org'] = $org;
+        unset($_SESSION['plant'], $_SESSION['notification']);
+        $this->rotateContext();
+        return $scope;
+    }
+
+    public function switchPlant(?int $plant): void
+    {
+        $_SESSION['plant'] = $plant;
+        unset($_SESSION['notification']);
+        $this->rotateContext();
+    }
+
+    private function rotateContext(): void
+    {
         $_SESSION['csrf'] = bin2hex(random_bytes(32));
         session_regenerate_id(true);
-        return $scope;
     }
 
     public function context(): array
@@ -96,7 +109,7 @@ final class WebSession
         if (!in_array($_SESSION['org'] ?? 0, $registered, true)) {
             $this->switchOrganization($registered[0]);
         }
-        return [$identity->scope($user, $_SESSION['org']), $organizations];
+        return [$identity->scope($user, $_SESSION['org'], $_SESSION['plant'] ?? null), $organizations];
     }
 
     public function reset(): void

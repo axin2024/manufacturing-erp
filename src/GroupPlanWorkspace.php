@@ -26,6 +26,41 @@ final class GroupPlanWorkspace extends WorkspaceScreen
                     'horizon_end'=>'截止日','created_at'=>'冻结时间'],$history,'scenarios')]];
         }
         $record = (new GroupScenarios($this->db,$this->scope))->detail($id);
+        $itemIds = array_values(array_unique(array_column($record['balances'], 'item_id')));
+        $items = [];
+        foreach (array_chunk($itemIds, 500) as $chunk) {
+            $parameters = implode(',', array_fill(0, count($chunk), '?'));
+            $items += array_column($this->db->rows(
+                "SELECT id,code,base_uom FROM items WHERE tenant_id=? AND id IN ($parameters)",
+                [$this->scope->tenant, ...$chunk]
+            ), null, 'id');
+        }
+        $sites = [];
+        if ($record['sites']) {
+            $parameters = implode(',', array_fill(0, count($record['sites']), '?'));
+            $sites = array_column($this->db->rows("SELECT id,code FROM network_sites WHERE tenant_id=? AND id IN ($parameters)",
+                [$this->scope->tenant, ...$record['sites']]), 'code', 'id');
+        }
+        $lineByDemand = [];
+        foreach ($record['lines'] as $line) {
+            $lineByDemand[$line['destination_site']][$line['item_id']][$line['needed_on']] ??= $line['id'];
+        }
+        $weeksByPlant = [];
+        foreach ($record['balances'] as $balance) {
+            $site = $balance['site_id'];
+            $item = $items[$balance['item_id']] ?? [];
+            $balance['plant_code'] = $sites[$site] ?? $site;
+            $balance['material_code'] = $item['code'] ?? $balance['item_id'];
+            $balance['base_uom'] = $item['base_uom'] ?? null;
+            $choice = $lineByDemand[$site][$balance['item_id']][$balance['needed_on']] ?? null;
+            $balance['compare_url'] = $choice === null ? null : WebView::url('scenarios', $id, ['preview_line' => $choice]) . '#plan-compare';
+            $week = (new \DateTimeImmutable($balance['needed_on']))->modify('monday this week')->format('Y-m-d');
+            $weeksByPlant[$site][$week][] = $balance;
+        }
+        foreach ($weeksByPlant as &$weeks) {
+            ksort($weeks);
+        }
+        unset($weeks);
         $routes = ['transfer'=>'跨厂调拨','manufacture'=>'自产','subcontract'=>'委外','uncovered'=>'未覆盖'];
         $reasons = ['sourcing_not_enabled'=>'未启用此供应策略','missing_bom'=>'缺少有效物料清单','missing_route'=>'缺少有效工艺路线'];
         $options = [];
@@ -51,28 +86,48 @@ final class GroupPlanWorkspace extends WorkspaceScreen
             }
         }
         $details = ['版本'=>$record['revision'],'计划区间'=>$record['as_of'].' 至 '.$record['horizon_end'],'本位币'=>$this->scope->currency];
-        $eligible = array_column(array_filter($record['lines'],static fn(array $line): bool=>$line['promised_on']!==null),null,'id');
+        $eligible = array_column($record['lines'], null, 'id');
         $offset = WebInput::integer($params['shift_days'] ?? 0,'交期调整天数',-30,30);
         $selected = WebInput::optionalId($params,'preview_line');
+        $comparison = null;
         if ($selected!==null) {
             Value::assert(isset($eligible[$selected]),'本情景没有此可预览建议。',404);
             $line = $eligible[$selected];
-            $signed = $this->db->row('SELECT MAX(d.promised_on) AS latest FROM network_plan_decisions d
-                WHERE d.line_id=? AND d.accepted=1 AND NOT EXISTS (SELECT 1 FROM network_plan_decisions n
-                    WHERE n.line_id=d.line_id AND n.site_id=d.site_id AND n.id>d.id)',[$selected]);
-            $earliest = max($line['promised_on'],$signed['latest'] ?? '');
             $requested = (new \DateTimeImmutable($line['needed_on']))->modify(sprintf('%+d days',$offset))->format('Y-m-d');
-            $possible = max($earliest,$requested);
-            $details += ['预览建议'=>$selected,'原需求日'=>$line['needed_on'],'试排交期'=>$requested,'冻结路径最早到货'=>$line['promised_on'],
-                '最近签认的最晚承诺'=>$signed['latest'],'预计可交日'=>$possible,
-                '试排交期缺量'=>WebView::scaled($possible>$requested ? $line['qty_milli'] : 0,3),
-                '超出本期'=>$possible>$record['horizon_end']?'是':'否'];
+            $comparison = ['line'=>$selected,'digest'=>$record['digest'],'currency'=>$this->scope->currency,
+                'material'=>$items[$line['item_id']]['code'] ?? $line['item_id'], 'plant'=>$sites[$line['destination_site']] ?? $line['destination_site'],
+                'uom'=>$items[$line['item_id']]['base_uom'] ?? null, 'quantity'=>WebView::scaled($line['qty_milli'], 3),
+                'needed'=>$requested,'methods'=>array_fill_keys(array_slice($routes, 0, 3, true), [])];
+            foreach ($line['alternatives'] as $option) {
+                $arrival = $option['arrival_date'];
+                $comparison['methods'][$routes[$option['kind']]][] = [
+                    'site'=>$sites[$option['source_site']] ?? $option['source_site'],
+                    'arrival'=>$arrival, 'available'=>isset($option['available_milli']) ? WebView::scaled($option['available_milli'], 3) : null,
+                    'delay'=>$arrival === null ? null : (new \DateTimeImmutable($requested))->diff(new \DateTimeImmutable($arrival))->format('%r%a'),
+                    'cost'=>WebView::scaled($option['unit_cost_minor'], 2),
+                    'cost_change'=>WebView::scaled($option['unit_cost_minor'] - $line['unit_cost_minor'], 2),
+                    'reason'=>$reasons[$option['reason'] ?? ''] ?? null,
+                ];
+            }
+            if ($line['promised_on'] !== null) {
+                $signed = $this->db->row('SELECT MAX(d.promised_on) AS latest FROM network_plan_decisions d
+                    WHERE d.line_id=? AND d.accepted=1 AND NOT EXISTS (SELECT 1 FROM network_plan_decisions n
+                        WHERE n.line_id=d.line_id AND n.site_id=d.site_id AND n.id>d.id)',[$selected]);
+                $earliest = max($line['promised_on'],$signed['latest'] ?? '');
+                $possible = max($earliest,$requested);
+                $details += ['预览建议'=>$selected,'原需求日'=>$line['needed_on'],'试排交期'=>$requested,'冻结路径最早到货'=>$line['promised_on'],
+                    '最近签认的最晚承诺'=>$signed['latest'],'预计可交日'=>$possible,
+                    '试排交期缺量'=>WebView::scaled($possible>$requested ? $line['qty_milli'] : 0,3),
+                    '超出本期'=>$possible>$record['horizon_end']?'是':'否'];
+            }
         }
         return ['title'=>'集团计划情景 '.$id,'parent'=>['scenarios','集团供需情景'],
             'details'=>$details,'filter_parameters'=>['id'=>$id],
             'filters'=>$eligible ? [$this->field('preview_line','交期预览建议','select',['options'=>$this->options($eligible,'id','method'),'value'=>$selected]),
                 $this->field('shift_days','相对需求日调整天数','range',['value'=>$offset,'min'=>-30,'max'=>30,'step'=>1])] : [],
             'forms'=>$forms,
+            'plant_weeks'=>$weeksByPlant,
+            'plan_comparison'=>$comparison,
             'tables'=>[$this->table('各厂需求和缺口',['site_id'=>'工厂','item_id'=>'物料','needed_on'=>'需求日','demand_milli'=>'净需求',
                 'available_milli'=>'可支配库存','stock_used_milli'=>'已分配库存','released_used_milli'=>'已释放工单覆盖',
                 'transit_used_milli'=>'已发运在途覆盖','committed_used_milli'=>'已签执行单覆盖','shortage_milli'=>'缺口'],$record['balances']),

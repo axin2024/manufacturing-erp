@@ -26,6 +26,7 @@ final class NetworkTransit extends Service
             WHERE t.id=? AND t.tenant_id=? AND $side.org_id=? FOR UPDATE",[$id,$this->scope->tenant,$this->scope->org]);
         Value::assert($row!==null,'当前工厂没有此调拨操作。',404);
         $site = $side==='s' ? $row['source_site'] : $row['destination_site'];
+        Value::assert($this->scope->plant === null || $this->scope->plant === $site,'当前工厂没有此调拨操作。',404);
         Value::assert($this->scope->can('admin') || $this->db->row('SELECT site_id FROM network_warehouse_grants
             WHERE site_id=? AND user_id=? AND enabled=1',[$site,$this->scope->user])!==null,'缺少本厂仓储授权。',403);
         return $row;
@@ -191,10 +192,12 @@ final class NetworkTransit extends Service
         Value::day($date);
         $evidence = Value::text($evidence,255,'责任认定依据');
         return $this->mutate(function (int $org) use ($key,$order,$variance,$qty,$ref,$date,$evidence): array {
-            $transfer = $this->db->row('SELECT t.id,s.org_id AS source_org FROM network_transfer_orders t
+            $transfer = $this->db->row('SELECT t.id,d.id AS destination_site,s.org_id AS source_org FROM network_transfer_orders t
                 JOIN network_sites d ON d.id=t.destination_site JOIN network_sites s ON s.id=t.source_site
                 WHERE t.id=? AND d.org_id=? FOR UPDATE',[$order,$org]);
             Value::assert($transfer!==null,'当前法人没有该收货调拨单。',404);
+            Value::assert($this->scope->plant === null || $this->scope->plant === $transfer['destination_site'],
+                '当前工厂没有此调拨操作。',404);
             return $this->replay('network.loss',$key,[$order,$variance,$qty,$ref,$date,$evidence],function () use ($org,$order,$transfer,$variance,$qty,$ref,$date,$evidence): array {
                 $row = $this->db->row("SELECT h.*,r.posted_on AS receipt_date,v.qty_milli-COALESCE((SELECT SUM(x.qty_milli)
                     FROM network_variance_resolutions x WHERE x.variance_id=v.id),0) outstanding

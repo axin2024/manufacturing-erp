@@ -27,6 +27,26 @@ final class TransitWorkspace extends WorkspaceScreen
                 $register->list($before),'transit')]];
         }
         $order = $register->detail($id);
+        $links = [];
+        if ($this->scope->can('planner')) {
+            $origin = (new GroupScenarios($this->db,$this->scope))->originForLine($order['line_id']);
+            if ($origin !== null) {
+                $links[] = ['label'=>'来源情景 v'.$origin['revision'], 'url'=>WebView::url('scenarios',$origin['id'],
+                    ['preview_line'=>$order['line_id']])];
+            }
+        }
+        $receipts = array_column($order['receipts'], null, 'id');
+        foreach ($order['receipts'] as &$receipt) {
+            $receipt['_anchor'] = 'receipt-' . $receipt['id'];
+        }
+        unset($receipt);
+        foreach ($order['variances'] as &$variance) {
+            $receiptId = $variance['receipt_id'];
+            $variance['receipt_ref'] = $receipts[$receiptId]['local_ref'];
+            $variance['shipment_lot'] = $receipts[$receiptId]['shipment_lot'];
+            $variance['_links']['receipt_ref'] = '#receipt-' . $receiptId;
+        }
+        unset($variance);
         $forms = [];
         if ($this->mayHandle($order['source_org'],$order['source_site']) && $order['ordered_milli']>$order['shipped_milli']) {
             $lots = $this->db->rows("SELECT DISTINCT l.id,l.lot_code FROM network_location_sites m JOIN stock_balances b ON b.org_id=m.org_id
@@ -56,7 +76,8 @@ final class TransitWorkspace extends WorkspaceScreen
                 }
             }
         }
-        if ($this->scope->org===$order['destination_org'] && $this->scope->can('finance')) {
+        if ($this->scope->org===$order['destination_org'] && $this->scope->can('finance')
+            && ($this->scope->plant === null || $this->scope->plant === $order['destination_site'])) {
             foreach ($order['variances'] as $v) {
                 if ($v['kind']==='short' && $v['pending_milli']>0) {
                     $forms[] = $this->requestForm('目的厂承担盘亏 · 差异单 '.$v['id'],'record-transfer-loss',[
@@ -68,7 +89,7 @@ final class TransitWorkspace extends WorkspaceScreen
         if ($this->scope->can('finance') && !$order['clearance'] && $order['received_milli']+$order['lost_milli']===$order['ordered_milli']) {
             $forms[] = $this->requestForm('集团确认对清','clear-transfer',[$this->dateField('posted_on','对清日期'),$this->field('evidence','核对依据')],['transfer'=>$id]);
         }
-        return ['title'=>'调拨单 '.$id,'parent'=>['transit','跨厂在途台账'],'forms'=>$forms,
+        return ['title'=>'调拨单 '.$id,'parent'=>['transit','跨厂在途台账'],'forms'=>$forms,'links'=>$links,
             'details'=>['起运厂'=>$order['source'],'目的厂'=>$order['destination'],'物料'=>$order['item'],'起运料号'=>$order['source_item'],
                 '已发'=>WebView::scaled($order['shipped_milli'],3),'已收'=>WebView::scaled($order['received_milli'],3),
                 '在途'=>WebView::scaled($order['transit_milli'],3),'其中已认定盘亏'=>WebView::scaled($order['lost_milli'],3),
@@ -79,7 +100,7 @@ final class TransitWorkspace extends WorkspaceScreen
                     'received_milli'=>'已收','transit_milli'=>'在途','movement_id'=>'出库流水','journal_id'=>'凭证'],$order['shipments']),
                 $this->table('目的厂验收',['local_ref'=>'收货单','posted_on'=>'入库日','shipment_lot'=>'原批号','destination_lot'=>'入库子批',
                     'location_id'=>'库位','expected_milli'=>'预计','counted_milli'=>'实点','accepted_milli'=>'入库','journal_id'=>'凭证'],$order['receipts']),
-                $this->table('收货差异',['id'=>'差异单','receipt_id'=>'收货编号','site_id'=>'责任工厂','kind'=>'类型','qty_milli'=>'原差异',
+                $this->table('收货差异',['id'=>'差异单','receipt_id'=>'收货编号','receipt_ref'=>'收货单','shipment_lot'=>'原批号','site_id'=>'责任工厂','kind'=>'类型','qty_milli'=>'原差异',
                     'pending_milli'=>'待处理','explanation'=>'说明'],$order['variances']),
                 $this->table('差异处理记录',['variance_id'=>'差异单','linked_receipt_id'=>'补收单','kind'=>'处置','qty_milli'=>'处理数量',
                     'evidence'=>'交接凭据','local_ref'=>'盘亏单号','posted_on'=>'记账日','journal_id'=>'凭证','actor'=>'经办人','created_at'=>'登记时间'],$order['resolutions'])]];
@@ -141,7 +162,8 @@ final class TransitWorkspace extends WorkspaceScreen
 
     private function mayHandle(int $org,int $site): bool
     {
-        return $org===$this->scope->org && $this->scope->can('warehouse') && ($this->scope->can('admin') ||
+        return $org===$this->scope->org && ($this->scope->plant === null || $this->scope->plant === $site)
+            && $this->scope->can('warehouse') && ($this->scope->can('admin') ||
             $this->db->row('SELECT user_id FROM network_warehouse_grants WHERE site_id=? AND user_id=? AND enabled=1',[$site,$this->scope->user])!==null);
     }
 

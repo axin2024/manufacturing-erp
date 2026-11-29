@@ -77,6 +77,8 @@ function checkNetworkWorkbench(string $base, Database $db): void
     $scenarioPage = $client->get($scenarioResult['url'], false);
     same(200,$scenarioPage['status'],'Frozen multi-factory scenario renders');
     same(true,str_contains($scenarioPage['body'],'交期与成本比较'),'Workstation exposes sourcing constraints');
+    same(true,str_contains($scenarioPage['body'],'按工厂与周查看缺口'),'Scenario renders the plant and week board');
+    same(true,str_contains($scenarioPage['body'],'条缺料'),'Scenario shows shortage counts with text');
     same($scenarioResult['scenario_id'],$client->get('/?page=scenarios')['body']['tables'][0]['rows'][0]['id'],'Current planner can find version in history');
     $copyResult = $client->post('freeze-network-plan',['request_key'=>'http-scenario-copy','parent'=>$scenarioResult['scenario_id'],'refresh'=>'0'],$csrf)['body'];
     same($scenarioResult['digest'],$copyResult['digest'],'Workbench can copy a frozen simulation');
@@ -94,8 +96,8 @@ function checkNetworkWorkbench(string $base, Database $db): void
         $client->post('authorize-site-signer',['site'=>$siteId,'user'=>$adminId,'enabled'=>1],$csrf);
     }
     $client->post('assign-site-ownership',['site'=>$sourceSite,'kind'=>'location','entity'=>$publishDock],$csrf);
-    $capLot = (new Inventory($db,$scope))->openingBalance('caps',$publishItem,$publishDock,'NET-CAPS','ea',3000,250,'2027-01-04')['lot_id'];
-    $client->uploadForecast("site,item,week_start,quantity\nPACK,NET-CAP,2027-01-04,3",'CAPS','caps-forecast',$csrf);
+    $capLot = (new Inventory($db,$scope))->openingBalance('caps',$publishItem,$publishDock,'NET-CAPS','ea',80000,250,'2027-01-04')['lot_id'];
+    $client->uploadForecast("site,item,week_start,quantity\nPACK,NET-CAP,2027-01-04,80",'CAPS','caps-forecast',$csrf);
     $capScenario = $client->post('freeze-network-plan',['request_key'=>'cap-scenario','sites'=>[$sourceSite,$destinationSite],
         'start'=>'2027-01-04','end'=>'2027-01-10'],$csrf)['body'];
     $capLine = $client->get($capScenario['url'])['body']['tables'][1]['rows'][0]['id'];
@@ -110,7 +112,7 @@ function checkNetworkWorkbench(string $base, Database $db): void
     $preview = $client->get($capScenario['url'].'&preview_line='.$capLine.'&shift_days=-5')['body']['details'];
     same('2027-01-05',$preview['试排交期'],'Moving demand five days earlier previews January 5');
     same('2027-01-08',$preview['预计可交日'],'Approved plant commitment bounds the preview');
-    same('3',$preview['试排交期缺量'],'Advance exposes three units at risk');
+    same('80',$preview['试排交期缺量'],'Advance exposes eighty units at risk');
     same(200,$capRelease['status'],'Canonical publish URL accepts confirmed plan');
     same(1,count($capRelease['body']['transfer_ids']),'Canonical publish URL returns actual transfer ID');
     same($capRelease['body']['transfer_ids'],$client->publishPlan($capScenario['scenario_id'],$publishFields,$csrf)['body']['transfer_ids'],'HTTP replay returns the committed transfer');
@@ -118,21 +120,69 @@ function checkNetworkWorkbench(string $base, Database $db): void
     $arrivals = $master->addLocation('RECEIVING','Receiving dock');
     $client->post('assign-site-ownership',['site'=>$destinationSite,'kind'=>'location','entity'=>$arrivals],$csrf);
     $dispatch = $client->post('dispatch-transfer',['transfer'=>$transfer,'reference'=>'OUT-CAPS','lot'=>$capLot,'location'=>$publishDock,
-        'quantity'=>'3','posted_on'=>'2027-01-08','request_key'=>'caps-out'],$csrf);
+        'quantity'=>'80','posted_on'=>'2027-01-08','request_key'=>'caps-out'],$csrf);
     same(200,$dispatch['status'],'Warehouse dispatch through normal HTTP action');
     $common = ['transfer'=>$transfer,'shipment'=>$dispatch['body']['shipment_id'],'location'=>$arrivals,'posted_on'=>'2027-01-09'];
-    $first = $client->post('receive-transfer',$common+['reference'=>'IN-ONE','request_key'=>'caps-1','expected'=>'2','counted'=>'2'],$csrf);
-    same(2000,$first['body']['accepted_milli'],'First partial receipt accepts two');
-    $excess = $client->post('receive-transfer',$common+['reference'=>'IN-TWO','request_key'=>'caps-2','expected'=>'1','counted'=>'2','reason'=>'Extra cap in carton'],$csrf);
-    same(1000,$excess['body']['accepted_milli'],'Excess piece stays out of available inventory');
+    $first = $client->post('receive-transfer',$common+['reference'=>'IN-ONE','request_key'=>'caps-1','expected'=>'78','counted'=>'78'],$csrf);
+    same(78000,$first['body']['accepted_milli'],'First partial receipt accepts seventy-eight');
+    $partial = $client->get('/?page=transit&id='.$transfer)['body'];
+    same(['80','78','2'], [$partial['details']['已发'], $partial['details']['已收'], $partial['details']['在途']],
+        'Warehouse reads two units still outstanding after the first receipt');
+    $finishing = $client->post('create-network-site', ['request_key'=>'plant-c','code'=>'FINISH','name'=>'Finishing'], $csrf)['body']['site_id'];
+    $warehouseEmail = 'warehouse-'.$email;
+    $warehouseUser = $client->post('add-member',['name'=>'Multi-site warehouse','email'=>$warehouseEmail,
+        'password'=>$password,'role'=>'warehouse'],$csrf)['body']['user_id'];
+    foreach ([$sourceSite,$destinationSite] as $siteId) {
+        same(200,$client->post('grant-warehouse-site',['site'=>$siteId,'user'=>$warehouseUser,'enabled'=>1],$csrf)['status'],'Grant warehouse site');
+    }
+    $warehouse = new WebTestClient($base);
+    $warehouseSession = $warehouse->post('login',['email'=>$warehouseEmail,'password'=>$password],
+        $warehouse->get('/?page=session')['body']['csrf'])['body'];
+    $transferUrl = '/?page=transit&id='.$transfer;
+    same(200,$warehouse->get($transferUrl)['status'],'Warehouse can open a transfer for its permitted sites');
+    $switchFields = ['queue'=>'transit'];
+    same(404,$warehouse->post('switch-plant',$switchFields+['plant_id'=>$finishing],$warehouseSession['csrf'])['status'],
+        'A warehouse cannot enter an ungranted site in the same ledger');
+    same(200,$client->post('grant-warehouse-site',['site'=>$finishing,'user'=>$warehouseUser,'enabled'=>1],$csrf)['status'],'Grant finishing site');
+    $packingSession = $warehouse->post('switch-plant',$switchFields+['plant_id'=>$destinationSite],$warehouseSession['csrf'])['body'];
+    same($destinationSite,$packingSession['plant_id'],'Select the actual destination site in the current ledger');
+    same(200,$warehouse->get($transferUrl)['status'],'Packing can continue from its previous transfer');
+    same(403,$warehouse->post('switch-plant',$switchFields+['plant_id'=>$finishing],$warehouseSession['csrf'])['status'],
+        'Switch discards form tokens issued for an earlier site');
+    $finishSession = $warehouse->post('switch-plant',$switchFields+['plant_id'=>$finishing],$packingSession['csrf'])['body'];
+    same($scope->org,$finishSession['organization_id'],'Factory switch preserves the legal ledger');
+    same($finishing,$finishSession['plant_id'],'Active factory changed to finishing');
+    same([], $warehouse->get('/?page=transit')['body']['tables'][0]['rows'],'Earlier factory rows clear from the current queue');
+    same(404,$warehouse->get($transferUrl)['status'],'Old transfer route enforces the chosen site');
+    same(404,$warehouse->post('receive-transfer',$common+['reference'=>'IN-WRONG','request_key'=>'caps-wrong-plant',
+        'expected'=>'2','counted'=>'2'],$finishSession['csrf'])['status'],'Earlier factory receipt cannot be submitted under another site');
+    $warehouse->post('switch-plant',$switchFields+['plant_id'=>$destinationSite],$finishSession['csrf']);
+    same(200,$client->post('grant-warehouse-site',['site'=>$destinationSite,'user'=>$warehouseUser,'enabled'=>0],$csrf)['status'],'Revoke selected site');
+    same(404,$warehouse->get($transferUrl)['status'],'Revoked site stays unavailable even with a grant at the other end of the same transfer');
+
+    if ($browserScript = getenv('ERP_TEST_NETWORK_BROWSER')) {
+        $environment = getenv() + ['ERP_NETWORK_BROWSER_EMAIL' => $email, 'ERP_NETWORK_BROWSER_PASSWORD' => $password,
+            'ERP_NETWORK_BROWSER_SCENARIO' => $capScenario['url'], 'ERP_NETWORK_BROWSER_TRANSIT' => $transferUrl,
+            'ERP_NETWORK_BROWSER_OTHER_ORG' => (string) $fixture['trade_org_id'], 'ERP_NETWORK_BROWSER_CAP_LINE' => (string) $capLine,
+            'ERP_NETWORK_BROWSER_FROZEN_DIGEST' => $capScenario['digest'], 'ERP_NETWORK_BROWSER_PACK' => (string) $destinationSite,
+            'ERP_NETWORK_BROWSER_FINISH' => (string) $finishing];
+        $browser = proc_open(['node', $browserScript], [0 => STDIN, 1 => STDOUT, 2 => STDERR], $pipes, dirname(__DIR__), $environment);
+        same(true, is_resource($browser), 'Start isolated factory network browser');
+        same(0, proc_close($browser), 'Factory network browser verifies plan and partial receipt');
+    }
+    $excess = $client->post('receive-transfer',$common+['reference'=>'IN-TWO','request_key'=>'caps-2','expected'=>'2','counted'=>'3','reason'=>'Extra cap in carton'],$csrf);
+    same(2000,$excess['body']['accepted_milli'],'Excess piece stays out of available inventory');
     $form = ['transfer'=>$transfer,'variance'=>$excess['body']['variance_id'],'quantity'=>'1','evidence'=>'Carrier receipt RT-1'];
     $returned = $client->post('return-transfer-excess',$form+['request_key'=>'caps-return'],$csrf);
     same(200,$returned['status'],'Over-delivery return recorded');
     same($returned['body']['resolution_id'],$client->post('return-transfer-excess',$form+['request_key'=>'caps-again'],$csrf)['body']['resolution_id'],'Carrier receipt reused without second return');
     $state = $client->get('/?page=transit&id='.$transfer)['body'];
-    same(['3','3','0'],[$state['details']['已发'],$state['details']['已收'],$state['details']['在途']],'All three accounted for after two receipts');
+    same(['80','80','0'],[$state['details']['已发'],$state['details']['已收'],$state['details']['在途']],'All eighty accounted for after two receipts');
     same(['NET-CAPS','NET-CAPS'],array_column($state['tables'][1]['rows'],'shipment_lot'),'Both sublots trace back to the shipment');
     same(0,(int)$state['tables'][2]['rows'][0]['pending_milli'],'No open overage after return');
+    $tracePage = $client->get('/?page=transit&id='.$transfer, false)['body'];
+    same(true,str_contains($tracePage,'href="#receipt-'.$excess['body']['receipt_id'].'">IN-TWO'), 'Variance links to the originating receipt');
+    same(true,str_contains($tracePage,'id="receipt-'.$excess['body']['receipt_id'].'"'), 'Originating receipt exists on the same page');
     same(['Carrier receipt RT-1'],array_column($state['tables'][3]['rows'],'evidence'),'Visible carrier receipt and a single disposition');
 
     $oldPin = $master->addItem('PIN-OLD','First generation pin','ea','purchase',260,0);

@@ -69,6 +69,16 @@ final class GroupScenarios extends Service
         return $row + ['sites'=>array_column($snapshot['inputs']['sites'],'id'),'balances'=>$snapshot['balances'],'lines'=>$lines];
     }
 
+    public function originForLine(int $line): ?array
+    {
+        $this->requireRole('planner');
+        return $this->db->row("SELECT n.id,n.revision FROM network_plan_lines l JOIN network_scenarios n ON n.id=l.scenario_id
+            WHERE l.id=? AND n.org_id=? AND NOT EXISTS (SELECT 1 FROM JSON_TABLE(n.snapshot,
+                '$.inputs.sites[*]' COLUMNS(org_id BIGINT PATH '$.org_id')) s WHERE NOT EXISTS
+                (SELECT 1 FROM memberships m WHERE m.org_id=s.org_id AND m.user_id=? AND m.enabled=1 AND m.role IN ('admin','planner')))",
+            [$line,$this->scope->org,$this->scope->user]);
+    }
+
     /** Run inside the publish transaction, retaining organization locks through order creation. */
     public function verifyForPublish(int $id, int $revision, string $end): array
     {

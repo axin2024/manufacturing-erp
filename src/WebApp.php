@@ -13,6 +13,7 @@ final class WebApp
     private ?Scope $scope = null;
     private array $organizations = [];
     private array $menu = [];
+    private array $plantChoices = [];
     private string $page = 'home';
     private string $action = '';
 
@@ -148,6 +149,21 @@ final class WebApp
             }
             return;
         }
+        if ($this->action === 'switch-plant') {
+            $site = WebInput::integer($input['plant_id'] ?? null, '工厂', 0);
+            $queue = WebInput::stringParameter($input, 'queue');
+            Value::assert(in_array($queue, ['plant-inbox', 'transit'], true) && isset($this->menu[$queue]), '当前岗位无法打开此工厂队列。', 404);
+            Value::assert($site === 0 || in_array($site, array_column($this->plants($db), 'id'), true),
+                '当前岗位未获本厂访问权限。', 404);
+            $this->session->switchPlant($site === 0 ? null : $site);
+            if ($this->json) {
+                $this->workspace($db);
+                $this->respond($this->sessionData());
+            } else {
+                $this->redirect(WebView::url($queue));
+            }
+            return;
+        }
         $outcome = (new WebOperations($db, $this->scope))->execute($this->action, $input);
         if ($this->json) {
             $this->respond($outcome['result'], $outcome['status'] ?? 200);
@@ -162,13 +178,29 @@ final class WebApp
         [$this->scope, $this->organizations] = $this->session->context();
         $workspace = new Workspace($db, $this->scope);
         $this->menu = $workspace->menu();
+        if (in_array($this->page, ['plant-inbox', 'transit'], true) && isset($this->menu[$this->page])) {
+            $this->plantChoices = $this->plants($db);
+        }
         return $workspace;
     }
 
     private function sessionData(): array
     {
         return ['authenticated' => true, 'csrf' => $this->session->csrf(), 'actor' => $this->scope->actor,
-            'organization_id' => $this->scope->org, 'roles' => $this->scope->roles, 'organizations' => $this->organizations];
+            'organization_id' => $this->scope->org, 'plant_id' => $this->scope->plant,
+            'roles' => $this->scope->roles, 'organizations' => $this->organizations];
+    }
+
+    private function plants(Database $db): array
+    {
+        $scope = $this->scope;
+        return $db->rows('SELECT s.id,s.code,s.name FROM network_sites s WHERE s.org_id=? AND (?=1 OR
+            (?=1 AND EXISTS (SELECT 1 FROM network_warehouse_grants g
+                WHERE g.org_id=s.org_id AND g.site_id=s.id AND g.user_id=? AND g.enabled=1)) OR
+            (?=1 AND EXISTS (SELECT 1 FROM network_site_signers g
+                WHERE g.org_id=s.org_id AND g.site_id=s.id AND g.user_id=? AND g.enabled=1)))
+            ORDER BY s.code', [$scope->org, (int) $scope->can('planner','finance'),
+            (int) $scope->can('warehouse'), $scope->user, (int) $scope->can('production'), $scope->user]);
     }
 
     private function download(Database $db): void
@@ -209,6 +241,7 @@ final class WebApp
         $organizations = $this->organizations;
         $csrf = $this->session?->csrf() ?? '';
         $menu = $this->menu;
+        $plantChoices = $this->plantChoices;
         require dirname(__DIR__) . '/templates/layout.php';
     }
 

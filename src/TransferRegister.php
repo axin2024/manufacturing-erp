@@ -13,12 +13,20 @@ final class TransferRegister extends Service
         }
         $this->requireRole('warehouse');
         return 'EXISTS (SELECT 1 FROM network_warehouse_grants g WHERE g.org_id=? AND g.user_id=? AND g.enabled=1
-            AND g.site_id IN (s.id,d.id))';
+            AND g.site_id IN (s.id,d.id)'.($this->scope->plant === null ? '' : ' AND g.site_id=?').')';
     }
 
     private function parameters(): array
     {
-        return [$this->scope->tenant,$this->scope->org,$this->scope->can('finance','planner') ? $this->scope->org : $this->scope->user];
+        $broad = $this->scope->can('finance','planner');
+        $parameters = [$this->scope->tenant,$this->scope->org,$broad ? $this->scope->org : $this->scope->user];
+        if ($this->scope->plant !== null) {
+            $parameters[] = $this->scope->plant;
+            if ($broad) {
+                $parameters[] = $this->scope->plant;
+            }
+        }
+        return $parameters;
     }
 
     private function query(): string
@@ -29,7 +37,8 @@ final class TransferRegister extends Service
                 WHEN t.received_milli>0 THEN \'部分到货\' WHEN t.shipped_milli>0 THEN \'已发运\' ELSE \'双厂已确认\' END AS status
             FROM network_transfer_orders t LEFT JOIN network_clearances c ON c.transfer_id=t.id
             JOIN network_sites s ON s.id=t.source_site JOIN network_sites d ON d.id=t.destination_site JOIN items i ON i.id=t.item_id JOIN items si ON si.id=t.source_item_id
-            WHERE t.tenant_id=? AND '.$this->visibility();
+            WHERE t.tenant_id=? AND '.$this->visibility()
+            .($this->scope->plant !== null && $this->scope->can('finance','planner') ? ' AND (s.id=? OR d.id=?)' : '');
     }
 
     public function list(int $before): array

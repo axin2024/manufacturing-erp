@@ -115,6 +115,7 @@ final class WebOperations extends Service
             (new GroupScenarios($this->db,$this->scope))->detail($result['scenario_id']);
         }
         if ($operation === 'network.decide') {
+            Value::assert($this->scope->plant === null || $this->scope->plant === $result['site_id'],'本厂没有此待办行。',404);
             $grant = $this->db->row('SELECT site_id FROM network_site_signers WHERE org_id=? AND site_id=? AND user_id=? AND enabled=1',
                 [$this->scope->org,$result['site_id'],$this->scope->user]);
             Value::assert($grant!==null,'本厂签认授权已变更。',403);

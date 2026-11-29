@@ -57,6 +57,7 @@ final class PlantConfirmations extends Service
 
     public function decide(string $key,int $line,int $site,int $previous,int $department,bool $accept,string $promise,string $reason): array
     {
+        Value::assert($this->scope->plant === null || $this->scope->plant === $site,'本厂没有此待办行。',404);
         $promise = Value::day($promise);
         $reason = Value::text($reason,255,'签认说明');
         return $this->mutate(function (int $org) use ($key,$line,$site,$previous,$department,$accept,$promise,$reason): array {
@@ -89,7 +90,8 @@ final class PlantConfirmations extends Service
             d.id AS approval_id,d.accepted,d.reason,d.promised_on FROM network_plan_submissions p JOIN network_plan_lines l ON l.id=p.line_id
             JOIN network_site_signers g ON g.site_id IN (l.source_site,l.destination_site) JOIN network_sites s ON s.id=g.site_id
             LEFT JOIN network_plan_decisions d ON d.id=(SELECT MAX(a.id) FROM network_plan_decisions a WHERE a.line_id=l.id AND a.site_id=g.site_id)
-            WHERE g.org_id=? AND g.user_id=? AND g.enabled=1 AND l.id<? ORDER BY l.id DESC,g.site_id",
-            [$this->scope->org,$this->scope->user,$before]);
+            WHERE g.org_id=? AND g.user_id=? AND g.enabled=1 AND l.id<?"
+            .($this->scope->plant === null ? '' : ' AND g.site_id=?').' ORDER BY l.id DESC,g.site_id',
+            [$this->scope->org,$this->scope->user,$before,...($this->scope->plant === null ? [] : [$this->scope->plant])]);
     }
 }

@@ -15,6 +15,7 @@ final class Scope
         public readonly string $name,
         public readonly string $actor,
         public readonly array $roles,
+        public readonly ?int $plant = null,
     ) {
     }
 

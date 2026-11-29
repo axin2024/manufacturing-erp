@@ -1,0 +1,121 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const { join } = require('node:path');
+const { chromium } = require(process.env.ERP_TEST_PLAYWRIGHT || 'playwright');
+const env = process.env;
+
+async function run() {
+  const browser = await chromium.launch({executablePath: env.ERP_TEST_CHROME, headless: true});
+  try {
+    const page = await browser.newPage({viewport: {width: 1440, height: 900}});
+    const failures = [];
+    page.on('pageerror', error => failures.push(error.message));
+    await page.goto(env.ERP_HTTP_URL);
+    await page.getByLabel('邮箱').fill(env.ERP_NETWORK_BROWSER_EMAIL);
+    await page.getByLabel('密码').fill(env.ERP_NETWORK_BROWSER_PASSWORD);
+    await page.getByRole('button', {name: '登录', exact: true}).press('Enter');
+    await page.getByRole('navigation', {name: '业务模块'}).waitFor();
+    await page.goto(env.ERP_HTTP_URL + env.ERP_NETWORK_BROWSER_SCENARIO);
+    await page.getByRole('heading', {name: '交期与成本比较', exact: true}).waitFor();
+    await page.getByRole('heading', {name: '按工厂与周查看缺口', exact: true}).waitFor();
+    const shortage = page.getByText('缺料 −80 ea', {exact: true});
+    const plantWeek = page.locator('details.plant-week').filter({has: shortage});
+    await plantWeek.locator('summary').press('Enter');
+    await shortage.waitFor();
+    await plantWeek.getByRole('link', {name: '比较 NET-CAP 的路径', exact: true}).press('Enter');
+    const comparison = page.locator('#plan-compare');
+    assert.deepEqual(await comparison.getByRole('heading', {level: 3}).allTextContents(), ['跨厂调拨', '自产', '委外']);
+    for (const label of ['跨厂调拨', '自产', '委外']) {
+      await comparison.getByRole('heading', {name: label, exact: true}).waitFor();
+    }
+    await comparison.getByText('冻结供需校验值', {exact: true}).press('Enter');
+    await comparison.getByText(env.ERP_NETWORK_BROWSER_FROZEN_DIGEST, {exact: true}).waitFor();
+    const transferChoice = comparison.getByRole('heading', {name: '跨厂调拨', exact: true}).locator('..');
+    const transferValues = (await transferChoice.locator('dd').allTextContents()).map(value => value.trim().replace(/\s+/g, ' '));
+    assert.ok(transferValues.includes('80 ea'), await transferChoice.innerText());
+    assert.ok(transferValues.includes('2.50 CNY'), await transferChoice.innerText());
+    assert.equal(await comparison.getByText('未启用此供应策略', {exact: true}).count(), 2);
+    assert.equal(await page.locator('[name="preview_line"]').inputValue(), env.ERP_NETWORK_BROWSER_CAP_LINE);
+    if (env.ERP_TEST_NETWORK_EVIDENCE) await comparison.screenshot({path: join(env.ERP_TEST_NETWORK_EVIDENCE, 'three-paths-desktop.png')});
+    await page.setViewportSize({width: 390, height: 850});
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    assert.equal(await comparison.locator('.plan-compare-methods').evaluate(node => getComputedStyle(node).gridTemplateColumns.split(' ').length), 1);
+    if (env.ERP_TEST_NETWORK_EVIDENCE) await comparison.screenshot({path: join(env.ERP_TEST_NETWORK_EVIDENCE, 'three-paths-mobile.png')});
+    await page.setViewportSize({width: 1440, height: 900});
+    const range = page.getByRole('slider', {name: '相对需求日调整天数'});
+    for (let i = 0; i < 5; i++) await range.press('ArrowLeft');
+    await page.getByRole('button', {name: '查询', exact: true}).press('Enter');
+    const details = page.locator('dl.record');
+    await details.getByText('2027-01-05', {exact: true}).waitFor();
+    assert.equal(await details.locator('div').filter({has: page.getByText('试排交期缺量', {exact: true})}).locator('dd').textContent(), '80');
+    const scenario = page.url();
+    if (env.ERP_TEST_NETWORK_EVIDENCE) await details.screenshot({path: join(env.ERP_TEST_NETWORK_EVIDENCE, 'plan-preview-desktop.png')});
+
+    const transit = env.ERP_HTTP_URL + env.ERP_NETWORK_BROWSER_TRANSIT;
+    await page.goto(transit);
+    await details.getByText('部分到货', {exact: true}).waitFor();
+    const numbers = [];
+    for (const label of ['已发','已收','在途']) {
+      numbers.push(await details.locator('div').filter({has: page.getByText(label, {exact: true})}).locator('dd').textContent());
+    }
+    assert.deepEqual(numbers, ['80','78','2']);
+    await page.getByRole('row').filter({hasText: 'IN-ONE'}).getByText('NET-CAPS', {exact: true}).waitFor();
+    for (const width of [768, 390, 320]) {
+      await page.setViewportSize({width, height: 850});
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `overflow at ${width}`);
+    }
+    if (env.ERP_TEST_NETWORK_EVIDENCE) await details.screenshot({path: join(env.ERP_TEST_NETWORK_EVIDENCE, 'partial-transfer-mobile.png')});
+    await page.getByRole('link', {name: '来源情景 v1', exact: true}).press('Enter');
+    await page.getByRole('heading', {name: /^集团计划情景 /}).waitFor();
+    assert.equal(new URL(page.url()).searchParams.get('id'), new URL(scenario).searchParams.get('id'));
+    assert.equal(new URL(page.url()).searchParams.get('preview_line'), env.ERP_NETWORK_BROWSER_CAP_LINE);
+
+    const currentLedger = await page.getByLabel('账套').inputValue();
+    for (const width of [1440, 390]) {
+      await page.setViewportSize({width, height: 900});
+      await page.goto(env.ERP_HTTP_URL + '/?page=plant-inbox');
+      await page.getByLabel('工厂', {exact: true}).first().selectOption(env.ERP_NETWORK_BROWSER_PACK);
+      await page.getByRole('button', {name: '切换工厂', exact: true}).press('Enter');
+      const packingRow = page.getByRole('row').filter({has: page.getByRole('cell', {name: 'PACK', exact: true})})
+        .filter({has: page.getByRole('cell', {name: env.ERP_NETWORK_BROWSER_CAP_LINE, exact: true})});
+      await packingRow.waitFor();
+      await page.goto(transit);
+      await details.getByText('部分到货', {exact: true}).waitFor();
+      await page.getByText('登记分批验收', {exact: true}).press('Enter');
+      await page.getByLabel('本厂收货单号').fill('LOCAL-UNSAVED');
+      await page.getByLabel('工厂', {exact: true}).first().selectOption(env.ERP_NETWORK_BROWSER_FINISH);
+      await page.getByRole('button', {name: '切换工厂', exact: true}).press('Enter');
+      await page.getByRole('heading', {name: '跨厂在途台账', exact: true}).waitFor();
+      assert.equal(await page.getByLabel('账套').inputValue(), currentLedger);
+      assert.equal(await page.getByLabel('本厂收货单号').count(), 0);
+      assert.equal(await page.getByText('NET-CAP', {exact: true}).count(), 0);
+      assert.equal((await page.goto(transit)).status(), 404);
+      await page.goto(env.ERP_HTTP_URL + '/?page=plant-inbox');
+      assert.equal(await page.getByRole('row').filter({hasText: /PACK/}).count(), 0);
+      assert.equal(await page.getByLabel('工厂', {exact: true}).first().inputValue(), env.ERP_NETWORK_BROWSER_FINISH);
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      if (env.ERP_TEST_NETWORK_EVIDENCE) await page.screenshot({path: join(env.ERP_TEST_NETWORK_EVIDENCE, 'factory-switch-' + width + '.png')});
+    }
+
+    await page.getByLabel('账套').selectOption(env.ERP_NETWORK_BROWSER_OTHER_ORG);
+    await page.getByRole('button', {name: '切换', exact: true}).press('Enter');
+    await page.getByRole('heading', {name: '待办事项', exact: true}).waitFor();
+    assert.equal(await page.locator('[name="selected_line_ids[]"]').count(), 0);
+    assert.equal((await page.goto(scenario)).status(), 404);
+    assert.equal((await page.goto(transit)).status(), 404);
+    assert.equal(await page.getByText('NET-CAPS', {exact: true}).count(), 0);
+    assert.deepEqual(failures, []);
+    const result = {chromium: browser.version(), dispatched: 80, received: 78, outstanding: 2,
+      batch: 'NET-CAPS', widths: [1440, 768, 390, 320], checks: ['same-ledger-factory-switch', 'organization-switch', 'former-links-404',
+        'plan-date-preview', 'transfer-plan-origin', 'frozen-demand-three-paths']};
+    console.log(JSON.stringify(result));
+  } finally {
+    await browser.close();
+  }
+}
+
+run().catch(error => {
+  console.error(error);
+  process.exitCode = 1;
+});
