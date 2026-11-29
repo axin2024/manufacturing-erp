@@ -119,6 +119,8 @@ textarea { resize: vertical; font-family: ui-monospace, Consolas, monospace; }
 .primary { background: var(--teal); border: 1px solid var(--teal); color: white; padding: 9px 14px; font-weight: 620; }
 .primary:hover { background: var(--deep); }
 .form-tray { display: grid; gap: 8px; }
+.plant-approval-group { display: grid; gap: 8px; }
+.plant-approval-group h2 { margin: 8px 0 0; }
 .related-editor { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; }
 .operation { background: var(--paper); border: 1px solid var(--line); border-radius: 10px; }
 .operation summary { cursor: pointer; padding: 11px 15px; font-weight: 650; color: var(--teal); }

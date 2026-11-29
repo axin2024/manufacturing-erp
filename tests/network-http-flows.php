@@ -117,16 +117,32 @@ function checkNetworkWorkbench(string $base, Database $db): void
     $publishFields = ['scenario'=>$capScenario['scenario_id'],'revision'=>1,'selected_line_ids'=>[$capLine],
         'horizon_end'=>'2027-01-10','request_key'=>'http-cap-publish'];
     same(200,$client->post('submit-network-plan',$publishFields,$csrf)['status'],'Submit selected transfer to both plants');
-    foreach ([$sourceSite,$destinationSite] as $siteId) {
-        same(200,$client->post('decide-network-line',['request_key'=>'cap-sign-'.$siteId,'line'=>$capLine,'site'=>$siteId,'previous'=>0,
-            'department'=>$publishDept,'accepted'=>1,'promised_on'=>'2027-01-08','reason'=>'Dock team available'],$csrf)['status'],'Sign assigned plant line');
+    if ($browserScript = getenv('ERP_TEST_NETWORK_BROWSER')) {
+        $browser = proc_open(['node', $browserScript, 'signoff'], [0 => STDIN, 1 => STDOUT, 2 => STDERR], $pipes, dirname(__DIR__),
+            getenv() + ['ERP_NETWORK_BROWSER_EMAIL' => $email, 'ERP_NETWORK_BROWSER_PASSWORD' => $password,
+                'ERP_NETWORK_BROWSER_SCENARIO' => $capScenario['url'], 'ERP_NETWORK_BROWSER_CAP_LINE' => (string) $capLine,
+                'ERP_NETWORK_BROWSER_MOLD' => (string) $sourceSite, 'ERP_NETWORK_BROWSER_PACK' => (string) $destinationSite,
+                'ERP_NETWORK_BROWSER_DEPARTMENT' => (string) $publishDept]);
+        same(true, is_resource($browser), 'Start browser plant approvals');
+        same(0, proc_close($browser), 'Each plant signs its own suggestion in the browser');
+    } else {
+        foreach ([$sourceSite,$destinationSite] as $siteId) {
+            same(200,$client->post('decide-network-line',['request_key'=>'cap-sign-'.$siteId,'line'=>$capLine,'site'=>$siteId,'previous'=>0,
+                'department'=>$publishDept,'accepted'=>1,'promised_on'=>'2027-01-08','reason'=>'Dock team available'],$csrf)['status'],'Sign assigned plant line');
+        }
     }
+    $decisions = $db->rows('SELECT id,site_id,department_id,promised_on FROM network_plan_decisions WHERE line_id=? ORDER BY site_id',[$capLine]);
+    same([$sourceSite,$destinationSite],array_column($decisions,'site_id'),'Distinct plant signoffs for the selected line');
+    same([$publishDept,$publishDept],array_column($decisions,'department_id'),'Both signoffs record the chosen responsibility center');
+    same(['2027-01-08','2027-01-08'],array_column($decisions,'promised_on'),'Both signoffs record their promised date');
+    same(2,count(array_unique(array_column($decisions,'id'))),'Read back distinct approval receipts');
     $capRelease = $client->publishPlan($capScenario['scenario_id'],$publishFields,$csrf);
     $preview = $client->get($capScenario['url'].'&preview_line='.$capLine.'&shift_days=-5')['body']['details'];
     same('2027-01-05',$preview['试排交期'],'Moving demand five days earlier previews January 5');
     same('2027-01-08',$preview['预计可交日'],'Approved plant commitment bounds the preview');
     same('80',$preview['试排交期缺量'],'Advance exposes eighty units at risk');
     same(200,$capRelease['status'],'Canonical publish URL accepts confirmed plan');
+    same([$capLine],$capRelease['body']['selected_line_ids'],'Publish receipt includes the original selected suggestion');
     same(1,count($capRelease['body']['transfer_ids']),'Canonical publish URL returns actual transfer ID');
     same($capRelease['body']['transfer_ids'],$client->publishPlan($capScenario['scenario_id'],$publishFields,$csrf)['body']['transfer_ids'],'HTTP replay returns the committed transfer');
     $transfer = $capRelease['body']['transfer_ids'][0];

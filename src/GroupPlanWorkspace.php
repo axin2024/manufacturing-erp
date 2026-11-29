@@ -77,8 +77,15 @@ final class GroupPlanWorkspace extends WorkspaceScreen
         $forms = [$this->requestForm('派生版本','freeze-network-plan',[$this->field('refresh','供需来源','select',
             ['options'=>[0=>'复制冻结的供需',1=>'读取最新业务记录并重新计算']])],['parent'=>$id])];
         if ($record['lines']) {
+            $choices = [];
+            foreach ($record['lines'] as $line) {
+                $destination = $sites[$line['destination_site']] ?? $line['destination_site'];
+                $source = $sites[$line['source_site']] ?? $line['source_site'];
+                $route = $source && $source !== $destination ? $source . ' → ' . $destination : $destination;
+                $choices[$line['id']] = '#' . $line['id'] . ' · ' . $line['method'] . ' · ' . $route;
+            }
             $selection = [$this->field('selected_line_ids','选择建议行','select',['multiple'=>true,
-                'options'=>$this->options($record['lines'],'id','method')])];
+                'options'=>$choices])];
             $identifiers = ['scenario'=>$id,'revision'=>$record['revision'],'horizon_end'=>$record['horizon_end']];
             $forms[] = $this->requestForm('提交分厂签认','submit-network-plan',$selection,$identifiers);
             if ($this->scope->can('admin')) {
@@ -160,7 +167,8 @@ final class GroupPlanWorkspace extends WorkspaceScreen
                     $this->field('department','责任中心','select',['options'=>$this->options($departments,'code','name')]),
                     $this->field('accepted','决定','select',['options'=>[1=>'接受',0=>'否决']]),
                     $this->field('promised_on','承诺日期','date',['value'=>$row['needed_on']]),$this->field('reason','依据或否决原因')],
-                    ['line'=>$row['line_id'],'site'=>$row['site_id'],'previous'=>$row['approval_id'] ?? 0]);
+                    ['line'=>$row['line_id'],'site'=>$row['site_id'],'previous'=>$row['approval_id'] ?? 0])
+                    + ['plant_group'=>$row['site']];
             }
         }
         return ['title'=>'分厂产能签认','forms'=>$forms,'tables'=>[$this->table('本厂待办与签认结果',

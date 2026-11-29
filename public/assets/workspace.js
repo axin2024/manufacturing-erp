@@ -56,6 +56,24 @@ if (bomTree) {
     bomTree.hidden = false;
 }
 
+for (const preview of document.querySelectorAll('[data-selected-plan-lines]')) {
+    const selection = preview.closest('form').querySelector('select[name="selected_line_ids[]"]');
+    const status = preview.querySelector('[role="status"]');
+    const list = preview.querySelector('ul');
+    const showSelection = () => {
+        const options = Array.from(selection.selectedOptions);
+        status.textContent = options.length ? `本次选中 ${options.length} 条建议。` : '尚未选择建议行。';
+        list.replaceChildren(...options.map(option => {
+            const item = document.createElement('li');
+            item.textContent = option.textContent;
+            return item;
+        }));
+    };
+    selection.addEventListener('change', showSelection);
+    showSelection();
+    preview.hidden = false;
+}
+
 for (const slider of document.querySelectorAll('input[type="range"]')) {
     const output = slider.parentElement.querySelector('output');
     if (output) {

@@ -163,8 +163,19 @@ use ManufacturingErp\WebView;
 <?php endif; ?>
 <?php if (!empty($screen['forms_beside_tables'])): ?><div class="related-editor"><?php endif; ?>
 <?php if (($screen['forms'] ?? []) !== []): ?>
+    <?php
+    $formGroups = [];
+    foreach ($screen['forms'] as $form) {
+        $formGroups[$form['plant_group'] ?? ''][] = $form;
+    }
+    ?>
     <section class="form-tray" aria-label="可用操作">
-        <?php foreach ($screen['forms'] as $form): ?>
+      <?php foreach ($formGroups as $plant => $groupForms): ?>
+        <?php if ($plant !== ''): ?>
+          <section class="plant-approval-group" aria-label="责任厂 <?= WebView::e($plant) ?>">
+            <h2>责任厂 <?= WebView::e($plant) ?></h2>
+        <?php endif; ?>
+        <?php foreach ($groupForms as $form): ?>
             <details class="operation">
                 <summary><?= WebView::e($form['title']) ?></summary>
                 <form method="post" action="/?action=<?= WebView::e($form['action']) ?>" <?= !empty($form['upload']) ? 'enctype="multipart/form-data"' : '' ?>>
@@ -193,11 +204,19 @@ use ManufacturingErp\WebView;
                             <?php require __DIR__ . '/field.php'; ?>
                         <?php endif; ?>
                     <?php endforeach; ?>
+                    <?php if (in_array($form['action'], ['submit-network-plan', 'publish-network-plan'], true)): ?>
+                        <div data-selected-plan-lines hidden>
+                            <p role="status">尚未选择建议行。</p>
+                            <ul aria-label="本次选中的建议行"></ul>
+                        </div>
+                    <?php endif; ?>
                     <input type="hidden" name="_complete" value="1">
                     <button class="primary" type="submit">提交</button>
                 </form>
             </details>
         <?php endforeach; ?>
+        <?php if ($plant !== ''): ?></section><?php endif; ?>
+      <?php endforeach; ?>
     </section>
 <?php endif; ?>
 <?php if (isset($screen['planning_trace'])): ?>

@@ -1,9 +1,63 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const { writeFileSync } = require('node:fs');
 const { join } = require('node:path');
 const { chromium } = require(process.env.ERP_TEST_PLAYWRIGHT || 'playwright');
 const env = process.env;
+
+async function signIn(page) {
+  await page.goto(env.ERP_HTTP_URL);
+  await page.getByLabel('邮箱').fill(env.ERP_NETWORK_BROWSER_EMAIL);
+  await page.getByLabel('密码').fill(env.ERP_NETWORK_BROWSER_PASSWORD);
+  await page.getByRole('button', {name: '登录', exact: true}).press('Enter');
+  await page.getByRole('navigation', {name: '业务模块'}).waitFor();
+}
+
+async function checkPlantSignoff(page) {
+  const line = env.ERP_NETWORK_BROWSER_CAP_LINE;
+  const evidence = env.ERP_TEST_NETWORK_EVIDENCE;
+  const receipts = [];
+  for (const [plant, peer, site, width] of [['MOLD', 'PACK', env.ERP_NETWORK_BROWSER_MOLD, 1440],
+    ['PACK', 'MOLD', env.ERP_NETWORK_BROWSER_PACK, 390]]) {
+    await page.setViewportSize({width, height: 900});
+    await page.goto(env.ERP_HTTP_URL + env.ERP_NETWORK_BROWSER_SCENARIO);
+    const release = page.locator('details.operation').filter({has: page.getByText('发布已签认建议', {exact: true})});
+    await release.locator('summary').press('Enter');
+    await release.getByText('尚未选择建议行。', {exact: true}).waitFor();
+    await release.getByLabel('选择建议行').selectOption(line);
+    const selected = release.getByRole('list', {name: '本次选中的建议行'});
+    await selected.getByText(`#${line} · 跨厂调拨 · MOLD → PACK`, {exact: true}).waitFor();
+    if (evidence) await release.screenshot({path: join(evidence, `selected-plan-line-${width}.png`)});
+
+    await page.goto(env.ERP_HTTP_URL + '/?page=plant-inbox');
+    await page.getByLabel('工厂', {exact: true}).first().selectOption(site);
+    await page.getByRole('button', {name: '切换工厂', exact: true}).press('Enter');
+    const group = page.getByRole('region', {name: `责任厂 ${plant}`, exact: true});
+    await group.waitFor();
+    assert.equal(await page.getByRole('region', {name: `责任厂 ${peer}`, exact: true}).count(), 0);
+    const signoff = group.locator('details.operation').filter({has: page.getByText(`签认 ${plant} 的建议 ${line}`, {exact: true})});
+    await signoff.locator('summary').press('Enter');
+    assert.equal(await signoff.locator('[name="line"]').inputValue(), line);
+    assert.equal(await signoff.locator('[name="site"]').inputValue(), site);
+    await signoff.getByLabel('责任中心').selectOption(env.ERP_NETWORK_BROWSER_DEPARTMENT);
+    await signoff.getByLabel('决定').selectOption('1');
+    await signoff.getByLabel('承诺日期').fill('2027-01-08');
+    await signoff.getByLabel('依据或否决原因').fill(`Signed at ${plant}`);
+    if (evidence) await signoff.screenshot({path: join(evidence, `plant-signoff-${width}.png`)});
+    await signoff.getByRole('button', {name: '提交', exact: true}).press('Enter');
+    const row = page.getByRole('row').filter({has: page.getByRole('cell', {name: `Signed at ${plant}`, exact: true})});
+    await row.getByRole('cell', {name: '2027-01-08', exact: true}).waitFor();
+    const cells = await row.getByRole('cell').allTextContents();
+    const receipt = Number(cells[6]);
+    assert.ok(receipt > 0);
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    receipts.push({width, site, plant, approval_id: receipt, selected_line_ids: [Number(line)], promised_on: '2027-01-08'});
+  }
+  assert.notEqual(receipts[0].approval_id, receipts[1].approval_id);
+  if (evidence) writeFileSync(join(evidence, 'plant-signoff.json'), JSON.stringify(receipts, null, 2) + '\n');
+  console.log(JSON.stringify(receipts));
+}
 
 async function run() {
   const browser = await chromium.launch({executablePath: env.ERP_TEST_CHROME, headless: true});
@@ -11,11 +65,12 @@ async function run() {
     const page = await browser.newPage({viewport: {width: 1440, height: 900}});
     const failures = [];
     page.on('pageerror', error => failures.push(error.message));
-    await page.goto(env.ERP_HTTP_URL);
-    await page.getByLabel('邮箱').fill(env.ERP_NETWORK_BROWSER_EMAIL);
-    await page.getByLabel('密码').fill(env.ERP_NETWORK_BROWSER_PASSWORD);
-    await page.getByRole('button', {name: '登录', exact: true}).press('Enter');
-    await page.getByRole('navigation', {name: '业务模块'}).waitFor();
+    await signIn(page);
+    if (process.argv[2] === 'signoff') {
+      await checkPlantSignoff(page);
+      assert.deepEqual(failures, []);
+      return;
+    }
     await page.goto(env.ERP_HTTP_URL + env.ERP_NETWORK_BROWSER_SCENARIO);
     await page.getByRole('heading', {name: '交期与成本比较', exact: true}).waitFor();
     await page.getByRole('heading', {name: '按工厂与周查看缺口', exact: true}).waitFor();
