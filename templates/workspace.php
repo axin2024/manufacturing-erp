@@ -219,8 +219,26 @@ use ManufacturingErp\WebView;
         </p>
     </section>
 <?php endif; ?>
+<?php if (!empty($screen['forecast_chart'])): ?>
+    <section class="panel" aria-labelledby="forecast-chart-heading">
+        <div class="section-title"><h2 id="forecast-chart-heading">每周需求</h2><a href="#forecast-values">按表格看数值</a></div>
+        <ul class="forecast-chart">
+            <?php foreach ($screen['forecast_chart'] as $forecast): ?>
+                <li>
+                    <a href="<?= WebView::e($forecast['_links']['id']) ?>">
+                        <strong><?= WebView::e($forecast['week_start'] . ' · ' . $forecast['site'] . ' · ' . $forecast['item']) ?></strong>
+                        <span>预测 <?= WebView::e(WebView::scaled($forecast['qty_milli'], 3) . ' ' . $forecast['base_uom']) ?></span>
+                        <meter aria-hidden="true" min="0" max="<?= WebView::e($forecast['qty_milli']) ?>"
+                               value="<?= WebView::e($forecast['consumed_milli']) ?>"></meter>
+                        <span>已消耗 <?= WebView::e(WebView::scaled($forecast['consumed_milli'], 3)) ?> · 剩余 <?= WebView::e(WebView::scaled($forecast['remaining_milli'], 3)) ?> <?= WebView::e($forecast['base_uom']) ?></span>
+                    </a>
+                </li>
+            <?php endforeach; ?>
+        </ul>
+    </section>
+<?php endif; ?>
 <?php foreach ($screen['tables'] as $table): ?>
-    <section class="panel">
+    <section class="panel"<?php if (isset($table['anchor'])): ?> id="<?= WebView::e($table['anchor']) ?>" tabindex="-1"<?php endif; ?>>
         <div class="section-title"><h2><?= WebView::e($table['title']) ?></h2></div>
         <?php if ($table['rows'] === []): ?>
             <p class="empty">暂无记录</p>

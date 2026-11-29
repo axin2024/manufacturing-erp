@@ -155,12 +155,11 @@ final class NetworkWorkspace extends WorkspaceScreen
                 $this->field('demand','销售交付行编号','number',['min'=>1]),
                 $this->field('site','工厂','select',['options'=>$this->options($sites,'code','name')])]);
         }
-        $rows = $this->db->rows('SELECT f.id,s.code AS site,i.code AS item,b.batch_code,f.week_start,f.qty_milli
-            FROM network_forecast_lines f JOIN network_forecast_batches b ON b.id=f.batch_id
-            JOIN network_sites s ON s.id=f.site_id JOIN items i ON i.id=f.item_id WHERE f.org_id=? AND f.id<?
-            AND NOT EXISTS (SELECT 1 FROM network_forecast_lines v WHERE v.site_id=f.site_id AND v.item_id=f.item_id
-                AND v.week_start=f.week_start AND v.id>f.id) ORDER BY f.id DESC LIMIT 51', [$this->scope->org,$before]);
-        return ['title'=>'周预测与订单消耗','forms'=>$forms,'tables'=>[$this->listTable('有效预测',
-            ['id'=>'预测行','site'=>'工厂','item'=>'物料','week_start'=>'周起始','qty_milli'=>'预测数量','batch_code'=>'来源批次'], $rows, 'forecasts')]];
+        $rows = (new WeeklyForecast($this->db, $this->scope))->currentPage($before);
+        $table = $this->listTable('有效预测', ['id'=>'预测行','site'=>'工厂','item'=>'物料','week_start'=>'周起始',
+            'qty_milli'=>'预测数量','consumed_milli'=>'已消耗','remaining_milli'=>'剩余量','base_uom'=>'单位',
+            'batch_code'=>'来源批次'], $rows, 'forecasts');
+        return ['title'=>'周预测与订单消耗','forms'=>$forms, 'forecast_chart'=>$table['rows'],
+            'tables'=>[$table + ['anchor'=>'forecast-values']]];
     }
 }

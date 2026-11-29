@@ -8,6 +8,11 @@ use DateTimeImmutable;
 
 final class WeeklyForecast extends Service
 {
+    private const SCOPED_DEMANDS = "FROM network_demand_sites a JOIN sales_demands d ON d.id=a.demand_id
+        JOIN sales_lines l ON l.id=d.line_id";
+    private const ELIGIBLE = "(d.state IN ('released','fulfilled') OR d.dispatched_milli>0)";
+    private const BOOKED = "IF(d.state='cancelled',d.dispatched_milli,d.qty_milli)";
+
     public function import(string $key, string $batch, string $csv): array
     {
         $this->requireRole('planner');
@@ -83,12 +88,11 @@ final class WeeklyForecast extends Service
             JOIN network_sites s ON s.id=f.site_id JOIN items i ON i.id=f.item_id WHERE f.org_id=? AND f.id=?',
             [$this->scope->org, $id]);
         Value::assert($line !== null, '预测行不存在。', 404);
-        $orders = $this->db->rows("SELECT d.id AS demand_id,l.order_id,o.number,l.line_no,d.delivery_no,d.due_on,d.state,
-            IF(d.state='cancelled',d.dispatched_milli,d.qty_milli) AS booked_milli
-            FROM network_demand_sites a JOIN sales_demands d ON d.id=a.demand_id
-            JOIN sales_lines l ON l.id=d.line_id JOIN sales_orders o ON o.id=l.order_id
-            WHERE a.org_id=? AND a.site_id=? AND l.item_id=? AND d.due_on>=? AND d.due_on<DATE_ADD(?,INTERVAL 7 DAY)
-            AND (d.state IN ('released','fulfilled') OR d.dispatched_milli>0) ORDER BY d.due_on,d.id",
+        $orders = $this->db->rows('SELECT d.id AS demand_id,l.order_id,o.number,l.line_no,d.delivery_no,d.due_on,d.state,'
+            . self::BOOKED . ' AS booked_milli ' . self::SCOPED_DEMANDS . '
+            JOIN sales_orders o ON o.id=l.order_id WHERE ' . self::ELIGIBLE . '
+            AND a.org_id=? AND a.site_id=? AND l.item_id=? AND d.due_on>=? AND d.due_on<DATE_ADD(?,INTERVAL 7 DAY)
+            ORDER BY d.due_on,d.id',
             [$this->scope->org, $line['site_id'], $line['item_id'], $line['week_start'], $line['week_start']]);
         $remaining = (int) $line['qty_milli'];
         foreach ($orders as &$order) {
@@ -98,5 +102,25 @@ final class WeeklyForecast extends Service
         unset($order);
         return $line + ['orders' => $orders, 'consumed_milli' => (int) $line['qty_milli'] - $remaining,
             'remaining_milli' => $remaining, 'variance_milli' => array_sum(array_column($orders, 'booked_milli')) - (int) $line['qty_milli']];
+    }
+
+    public function currentPage(int $before): array
+    {
+        $this->requireRole('planner', 'sales');
+        $rows = $this->db->rows('WITH forecasts AS (
+            SELECT f.id,f.org_id,f.site_id,f.item_id,s.code AS site,i.code AS item,i.base_uom,b.batch_code,f.week_start,f.qty_milli
+            FROM network_forecast_lines f JOIN network_forecast_batches b ON b.id=f.batch_id
+            JOIN network_sites s ON s.id=f.site_id JOIN items i ON i.id=f.item_id
+            WHERE f.org_id=? AND f.id<? AND NOT EXISTS (SELECT 1 FROM network_forecast_lines v WHERE v.site_id=f.site_id
+                AND v.item_id=f.item_id AND v.week_start=f.week_start AND v.id>f.id) ORDER BY f.id DESC LIMIT 51
+            ) SELECT f.*,COALESCE((SELECT SUM(' . self::BOOKED . ') ' . self::SCOPED_DEMANDS . ' WHERE ' . self::ELIGIBLE . '
+                AND a.org_id=f.org_id AND a.site_id=f.site_id AND l.item_id=f.item_id AND d.due_on>=f.week_start
+                AND d.due_on<DATE_ADD(f.week_start,INTERVAL 7 DAY)),0) AS booked_milli
+            FROM forecasts f ORDER BY f.id DESC', [$this->scope->org, $before]);
+        return array_map(static function (array $row): array {
+            $forecast = (int) $row['qty_milli'];
+            $consumed = min($forecast, (int) $row['booked_milli']);
+            return $row + ['consumed_milli' => $consumed, 'remaining_milli' => $forecast - $consumed];
+        }, $rows);
     }
 }

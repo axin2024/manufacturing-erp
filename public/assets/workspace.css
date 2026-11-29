@@ -66,6 +66,14 @@ h2 { font-size: 1.18rem; font-weight: 700; }
 .record dd { margin: 5px 0 0; overflow-wrap: anywhere; font-weight: 610; }
 .panel { min-width: 0; overflow: hidden; background: var(--paper); border: 1px solid var(--line); border-radius: 12px; }
 .panel .section-title { padding: 16px 18px; }
+.forecast-chart { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap: 12px; margin: 0; padding: 0 18px 18px; list-style: none; }
+.forecast-chart a { display: grid; gap: 6px; height: 100%; padding: 12px; border: 1px solid var(--line); border-radius: 8px; overflow-wrap: anywhere; }
+.forecast-chart a:hover { background: var(--mint); }
+.forecast-chart span { color: var(--ink); }
+.forecast-chart meter { width: 100%; height: 1.2rem; }
+.forecast-chart meter::-webkit-meter-bar { background: var(--mint); border: 0; }
+.forecast-chart meter::-webkit-meter-optimum-value { background: var(--teal); }
+.forecast-chart meter::-moz-meter-bar { background: var(--teal); }
 .table-scroll { overflow: auto; }
 table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
 th, td { padding: 11px 14px; text-align: left; vertical-align: top; border-top: 1px solid var(--line); }

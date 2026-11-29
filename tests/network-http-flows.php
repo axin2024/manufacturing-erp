@@ -72,6 +72,19 @@ function checkNetworkWorkbench(string $base, Database $db): void
     $forecastDetail = $client->get('/?page=forecasts&id='.$forecastId)['body'];
     same('60', $forecastDetail['details']['独立剩余需求'], 'Uploaded and replayed forecast nets against a single real order');
     same('SO-NET', $forecastDetail['tables'][0]['rows'][0]['number'], 'Order trace visible in workbench');
+    $weekly = $client->get('/?page=forecasts')['body'];
+    $weeklyRow = $weekly['forecast_chart'][0];
+    same([$forecastId, 100000, 40000, 60000, 'ea'],
+        [$weeklyRow['id'], $weeklyRow['qty_milli'], $weeklyRow['consumed_milli'], $weeklyRow['remaining_milli'], $weeklyRow['base_uom']],
+        'Weekly chart uses the active prediction and real orders.');
+    same($weeklyRow, $weekly['tables'][0]['rows'][0], 'Weekly chart and table show the same snapshot.');
+    if ($evidence = getenv('ERP_TEST_FORECAST_BROWSER_EVIDENCE')) {
+        $browser = proc_open(['python', '-B', __DIR__ . '/forecast-browser.py', $evidence], [0 => STDIN, 1 => STDOUT, 2 => STDERR],
+            $pipes, __DIR__, getenv() + ['ERP_BROWSER_EMAIL' => $email, 'ERP_BROWSER_PASSWORD' => $password,
+                'ERP_BROWSER_FORECAST_ID' => (string) $forecastId]);
+        same(true, is_resource($browser), 'Weekly forecast Chrome proof launches.');
+        same(0, proc_close($browser), 'Desktop and phone show same-valued chart and table with the order drilldown.');
+    }
     $scenarioResult = $client->post('freeze-network-plan',['request_key'=>'http-scenario','sites'=>[$sourceSite,$destinationSite],
         'start'=>'2026-11-30','end'=>'2026-12-06'],$csrf)['body'];
     $scenarioPage = $client->get($scenarioResult['url'], false);
