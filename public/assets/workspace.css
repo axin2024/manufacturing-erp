@@ -78,6 +78,11 @@ td a { font-weight: 620; }
 .net-requirements a:focus-visible { scroll-margin-inline-start: 9rem; }
 .vendor-material-balance :is(th, td):first-child { max-width: 8rem; white-space: normal; overflow-wrap: anywhere; }
 .vendor-material-balance :is(th, td):nth-child(4) { font-weight: 700; background: var(--paper); }
+.quality-summary dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin: 0; padding: 0 18px 16px; }
+.quality-summary dt { color: var(--muted); font-size: .86rem; }
+.quality-summary dd { margin: 4px 0 0; font-weight: 650; overflow-wrap: anywhere; }
+.quality-summary dd + dd { color: var(--muted); font-size: .8rem; font-weight: 400; }
+tr[id^="inspection-decision-"]:target { background: var(--mint); }
 .planning-trace p { margin: 0 18px 12px; overflow-wrap: anywhere; }
 .receipt-details :is(th, td):nth-child(-n+3) { padding-inline: 10px; }
 .receipt-details td:nth-child(-n+3) { font-weight: 650; }

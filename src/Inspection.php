@@ -59,7 +59,7 @@ final class Inspection extends Service
     public function details(int $id): array
     {
         $this->requireRole('quality', 'warehouse', 'production', 'buyer', 'finance');
-        $result = $this->caseRecord($id);
+        $result = $this->caseRecord($id, true);
         $result['decisions'] = $this->db->rows('SELECT d.*,u.name AS actor,w.id AS rework_order_id
             FROM inspection_decisions d JOIN users u ON u.id=d.actor_id
             LEFT JOIN work_orders w ON w.rework_decision_id=d.id AND w.org_id=d.org_id
@@ -76,10 +76,12 @@ final class Inspection extends Service
             [$this->scope->org, $before]);
     }
 
-    private function caseRecord(int $id): array
+    private function caseRecord(int $id, bool $withDeliverableStock = false): array
     {
-        $row = $this->db->row('SELECT c.*,v.rule_version,l.lot_code,i.code,i.name AS item_name,w.code AS location_code,
-            c.qty_milli-c.accepted_milli-c.rejected_milli-c.rework_milli AS pending_milli FROM inspection_cases c
+        $deliverable = $withDeliverableStock ? ",COALESCE((SELECT SUM(b.qty_milli) FROM stock_balances b
+            WHERE b.org_id=c.org_id AND b.lot_id=c.lot_id AND b.quality='available'),0) AS deliverable_milli" : '';
+        $row = $this->db->row('SELECT c.*,v.rule_version,l.lot_code,i.code,i.name AS item_name,i.base_uom,w.code AS location_code,
+            c.qty_milli-c.accepted_milli-c.rejected_milli-c.rework_milli AS pending_milli' . $deliverable . ' FROM inspection_cases c
             JOIN stock_lots l ON l.id=c.lot_id JOIN items i ON i.id=l.item_id JOIN locations w ON w.id=c.location_id
             LEFT JOIN inspection_rule_versions v ON v.org_id=c.org_id AND v.case_id=c.id
             WHERE c.org_id=? AND c.id=?', [$this->scope->org, $id]);

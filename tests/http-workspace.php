@@ -177,6 +177,39 @@ if ($workshopEvidence = getenv('ERP_TEST_WORKSHOP_BROWSER_EVIDENCE')) {
     same(0, proc_close($workshopBrowser), 'Production can verify ordered stations and exact material differences at both widths');
 }
 
+$qualityEmail = 'workspace-quality-' . $tag . '@example.test';
+$master->addMember('Inspection officer', $qualityEmail, $password, 'quality');
+$qualityClient = new WebTestClient($base);
+$qualityToken = $qualityClient->post('login', ['email' => $qualityEmail, 'password' => $password],
+    $qualityClient->get('/?page=session')['body']['csrf'])['body']['csrf'];
+$unshippedQualityPath = '/?page=quality&id=' . $pendingVendorLot;
+same('0 ea', $qualityClient->get($unshippedQualityPath)['body']['quality_summary']['deliverable'], 'Pending stock cannot be delivered');
+$partialDecision = $qualityClient->post('decide-inspection', ['id' => $pendingVendorLot, 'version' => 1, 'accepted' => '1',
+    'rejected' => '0', 'rework' => '0', 'measured_on' => $day, 'reason' => 'One vendor piece passed, the other remains pending',
+    'request_key' => 'http-vendor-partial-inspection'], $qualityToken);
+same('partial', $partialDecision['body']['state'], 'Partial inspection releases only the accepted physical stock');
+same(['status' => '部分完成', 'released' => '1 ea', 'deliverable' => '1 ea'], $qualityClient->get($unshippedQualityPath)['body']['quality_summary'],
+    'A released and unshipped vendor piece appears immediately');
+$inspectionPath = '/?page=quality&id=' . $stock['inspection_id'];
+$inspectionView = $qualityClient->get($inspectionPath)['body'];
+same(['status' => '已完成', 'released' => '98 台', 'deliverable' => '0 台'], $inspectionView['quality_summary'],
+    'Historic acceptance is distinct from available stock after dispatch');
+$reworkDecision = $inspectionView['tables'][0]['rows'][0];
+$reworkPath = $reworkDecision['_links']['rework_order_id'];
+same('/?page=work&id=' . $stock['rework_id'], $reworkPath, 'Quality decision identifies its own rework order');
+$reworkView = $qualityClient->get($reworkPath)['body'];
+same($inspectionPath . '#' . $reworkDecision['_anchor'], array_column($reworkView['links'], 'url', 'label')['原检验判定'],
+    'Rework returns to its exact original versioned decision');
+if ($qualityEvidence = getenv('ERP_TEST_QUALITY_BROWSER_EVIDENCE')) {
+    $qualityBrowser = proc_open(['python', '-B', __DIR__ . '/quality-delivery-browser.py', $qualityEvidence],
+        [0 => STDIN, 1 => STDOUT, 2 => STDERR], $qualityPipes, dirname(__DIR__),
+        getenv() + ['ERP_BROWSER_EMAIL' => $qualityEmail, 'ERP_BROWSER_PASSWORD' => $password,
+            'ERP_BROWSER_QUALITY_PAGE' => $inspectionPath, 'ERP_BROWSER_PARTIAL_QUALITY_PAGE' => $unshippedQualityPath,
+            'ERP_BROWSER_REWORK_PAGE' => $reworkPath]);
+    same(true, is_resource($qualityBrowser), 'Start the quality and delivery browser check');
+    same(0, proc_close($qualityBrowser), 'Quality can compare release and available quantities and trace rework at both widths');
+}
+
 $sourcing = $client->get('/?page=sourcing')['body']['tables'][0]['rows'][0];
 $billId = $client->get('/?page=payables&id=' . $stock['payable_id'])['body']['links'][0]['url'];
 $journals = $client->get('/?page=journals&period=' . $day)['body']['tables'][0]['rows'];
@@ -582,6 +615,8 @@ same(404, $other->get($receipt)['status'], 'An unrelated organization cannot que
 same(404, $other->get($tracePath)['status'], 'An unrelated organization cannot trace the plan shortage');
 same(404, $other->get('/?page=export&kind=lot-trace&id=' . $stock['substitute_lot_id'], false)['status'], 'Cross-tenant CSV request is refused');
 same(404, $other->get('/?page=vendors&id=' . $contract)['status'], 'Cross-tenant vendor order lookup is refused');
+same(404, $other->get($inspectionPath)['status'], 'Outside ledgers cannot access the inspection or its deliverable quantity');
+same(404, $other->get($reworkPath)['status'], 'Outside ledgers cannot access the rework trace');
 same(404, $other->get('/?page=journals&id=' . $journal)['status'], 'Cross-tenant journal lookup is refused');
 
 $newOrg = $client->post('create-organization', ['code' => 'HTTP-SETUP', 'name' => 'Engineering pilot', 'currency' => 'CNY'], $csrf);

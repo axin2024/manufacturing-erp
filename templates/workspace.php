@@ -73,6 +73,15 @@ use ManufacturingErp\WebView;
         <?php endforeach; ?>
     </div>
 <?php endif; ?>
+<?php if (isset($screen['quality_summary'])): $qualitySummary = $screen['quality_summary']; ?>
+    <section class="panel quality-summary" aria-labelledby="quality-summary-heading">
+        <div class="section-title"><h2 id="quality-summary-heading">检验与可交库存</h2></div>
+        <dl>
+            <div><dt>检验结论</dt><dd><?= WebView::e($qualitySummary['status']) ?> · 累计放行 <?= WebView::e($qualitySummary['released']) ?></dd></div>
+            <div><dt>当前可交数量</dt><dd><?= WebView::e($qualitySummary['deliverable']) ?></dd><dd>本批次各库位的放行余额，含已分配待发</dd></div>
+        </dl>
+    </section>
+<?php endif; ?>
 <?php if (isset($screen['details'])): ?>
     <dl class="record">
         <?php foreach (array_diff_key($screen['details'], $screen['header_details'] ?? []) as $name => $value): ?>

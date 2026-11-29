@@ -291,6 +291,13 @@ final class OperationsWorkspace extends WorkspaceScreen
         if ($record['parent_work_id'] !== null) {
             $links[] = $this->link('原生产工单', 'work', (int) $record['parent_work_id']);
         }
+        if ($record['rework_decision_id'] !== null && $this->scope->can('quality', 'warehouse', 'production', 'buyer', 'finance')) {
+            $decision = $this->db->row('SELECT case_id FROM inspection_decisions WHERE org_id=? AND id=?',
+                [$this->scope->org, $record['rework_decision_id']]);
+            if ($decision !== null) {
+                $links[] = ['label' => '原检验判定', 'url' => WebView::url('quality', (int) $decision['case_id']) . '#inspection-decision-' . $record['rework_decision_id']];
+            }
+        }
         $hasContract = false;
         if ($record['kind'] === 'subcontract' && $this->scope->can('buyer', 'production', 'warehouse', 'planner', 'finance')) {
             $contract = $this->db->row('SELECT id FROM subcontract_orders WHERE org_id=? AND work_id=?', [$this->scope->org, $id]);
@@ -384,6 +391,10 @@ final class OperationsWorkspace extends WorkspaceScreen
         }
         $record = $quality->details($id);
         $decisions = $this->scopeLinks($record['decisions'], 'rework_order_id', 'work');
+        foreach ($decisions as &$decision) {
+            $decision['_anchor'] = 'inspection-decision-' . $decision['id'];
+        }
+        unset($decision);
         $forms = [];
         if ($this->scope->can('quality') && $record['state'] !== 'completed') {
             $quantities = [$this->quantityField('accepted', '放行数量', true), $this->quantityField('rejected', '拒收数量', true)];
@@ -397,6 +408,9 @@ final class OperationsWorkspace extends WorkspaceScreen
         return ['title' => '检验单 #' . $id, 'parent' => ['quality', '质量检验'],
             'forms' => $forms,
             'links' => [$this->link('批次与库存流水', 'inventory', (int) $record['lot_id'])],
+            'quality_summary' => ['status' => $record['state'] === 'pending' ? '待检' : WebView::state($record['state']),
+                'released' => WebView::scaled($record['accepted_milli'], 3) . ' ' . $record['base_uom'],
+                'deliverable' => WebView::scaled($record['deliverable_milli'], 3) . ' ' . $record['base_uom']],
             'details' => ['批号' => $record['lot_code'], '物料' => $record['item_name'], '状态' => WebView::state($record['state']),
                 '质检规则版本' => $record['rule_version'] ?? Extensions::QUALITY_DEFAULT,
                 '当前版本' => $record['version'], '待检' => WebView::scaled($record['pending_milli'], 3),
