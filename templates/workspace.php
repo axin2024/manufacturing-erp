@@ -192,7 +192,7 @@ use ManufacturingErp\WebView;
             <p class="empty">暂无记录</p>
         <?php else: ?>
             <div class="table-scroll" tabindex="0" role="region" aria-label="<?= WebView::e($table['title']) ?>">
-                <table>
+                <table<?php if (isset($table['class'])): ?> class="<?= WebView::e($table['class']) ?>"<?php endif; ?>>
                     <thead><tr><?php foreach ($table['columns'] as $name): ?><th scope="col"><?= WebView::e($name) ?></th><?php endforeach; ?></tr></thead>
                     <tbody>
                     <?php foreach ($table['rows'] as $row): ?>

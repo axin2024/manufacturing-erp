@@ -72,6 +72,9 @@ th, td { padding: 11px 14px; text-align: left; vertical-align: top; border-top: 
 th { background: #ebf1f8; color: #29425c; font-weight: 650; white-space: nowrap; }
 td { min-width: 68px; max-width: 28rem; overflow-wrap: anywhere; }
 td a { font-weight: 620; }
+.receipt-details :is(th, td):nth-child(-n+3) { padding-inline: 10px; }
+.receipt-details td:nth-child(-n+3) { font-weight: 650; }
+.receipt-details th:nth-child(-n+3) { background: var(--mint); color: var(--deep); }
 td code { font: .82rem/1.5 ui-monospace, Consolas, monospace; }
 tbody tr:hover { background: #fafcf9; }
 .status { background: #edf2ef; color: #2d5146; display: inline-block; padding: 3px 8px; white-space: nowrap; border-radius: 4px; font-size: .84rem; }

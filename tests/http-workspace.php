@@ -206,9 +206,10 @@ $cancelWatch = $client->post('watch-receipt', [...$notice, 'external_number' => 
 $cancelWatchId = $cancelWatch['body']['job_id'];
 same('waiting_external', $worker->next()['state'], 'A second empty track request can wait independently');
 same('cancelled', $client->post('cancel-job', ['id' => $cancelWatchId], $csrf)['body']['state'], 'Waiting external jobs can be cancelled');
+$inboundBay = $master->addLocation('DOCK-2', 'Second inbound bay');
 $receiptData = $notice + ['number' => 'RC-HTTP', 'received_on' => $day, 'request_key' => $watch['body']['event_key'], 'lines' => [
     0 => ['line_id' => $line, 'lot' => 'HTTP-LOT-A', 'location' => $raw, 'quantity' => '1.125'],
-    2 => ['line_id' => $line, 'lot' => 'HTTP-LOT-B', 'location' => $raw, 'quantity' => '2.375'],
+    2 => ['line_id' => $line, 'lot' => 'HTTP-LOT-B', 'location' => $inboundBay, 'quantity' => '2.375'],
 ]];
 $client->submitAndDropResponse('receive-purchase', $receiptData, $csrf,
     fn(): bool => $db->row("SELECT 1 FROM operation_receipts WHERE org_id=? AND kind='purchase.receive' AND request_key=?",
@@ -273,7 +274,20 @@ same([1, 2, 1, 2], array_column($client->get($batchUrl)['body']['tables'][0]['ro
 same(409, $client->post('retry-job-selection', ['rows' => [3]] + $retry, $csrf)['status'], 'Same request key rejects a changed selection');
 same(null, $worker->next(), 'Duplicate response recovery does not re-enqueue rows');
 
-$receivedLines = $client->get('/?page=inbound&id=' . $receiptId)['body']['tables'][0]['rows'];
+$inboundTable = $client->get('/?page=inbound&id=' . $receiptId)['body']['tables'][0];
+$receivedLines = $inboundTable['rows'];
+same(['收货库位', '批次', '实收数量'], array_slice(array_values($inboundTable['columns']), 0, 3),
+    'The inbound workbench prioritizes the posted location, lot, and quantity');
+same([['RAW-VENDOR', 'HTTP-LOT-A', '1.125 ea'], ['DOCK-2', 'HTTP-LOT-B', '2.375 ea']], array_map(
+    static fn(array $row): array => [$row['location_code'], $row['lot_code'], $row['received_quantity']], $receivedLines),
+    'Receipt lines retain their own posted location and exact base-unit quantity');
+if ($evidence = getenv('ERP_TEST_INBOUND_BROWSER_EVIDENCE')) {
+    $browser = proc_open(['python', '-B', __DIR__ . '/inbound-browser.py', $evidence], [0 => STDIN, 1 => STDOUT, 2 => STDERR],
+        $pipes, dirname(__DIR__), getenv() + ['ERP_BROWSER_EMAIL' => $warehouseEmail, 'ERP_BROWSER_PASSWORD' => $password,
+            'ERP_BROWSER_ORDER_ID' => (string) $orderId]);
+    same(true, is_resource($browser), 'Start receiving browser check');
+    same(0, proc_close($browser), 'Receipt location, lot and quantity are visible together on desktop and phone');
+}
 same([1125, 2375], array_column($receivedLines, 'pending_milli'), 'Each confirmed batch has its own pending inspection');
 $inspectId = $receivedLines[0]['inspection_id'];
 $qcInput = ['id' => $inspectId, 'version' => 1, 'accepted' => '1', 'rejected' => '0', 'measured_on' => $day,

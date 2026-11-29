@@ -153,11 +153,16 @@ final class OperationsWorkspace extends WorkspaceScreen
         $links = $this->scope->can('buyer', 'warehouse', 'finance') ? [$this->link('查看采购订单', 'purchases', (int) $receipt['order_id'])] : [];
         $rows = $this->scopeLinks($receipt['lines'], 'lot_id', 'inventory');
         $rows = $this->scopeLinks($rows, 'inspection_id', 'quality');
+        foreach ($rows as &$row) {
+            $row['received_quantity'] = WebView::scaled($row['qty_milli'], 3) . ' ' . $row['base_uom'];
+        }
+        unset($row);
+        $lineTable = $this->table('收货与检验', ['location_code' => '收货库位', 'lot_code' => '批次', 'received_quantity' => '实收数量',
+            'code' => '物料', 'id' => '收货行号', 'lot_id' => '库存记录', 'accepted_milli' => '放行', 'rejected_milli' => '拒收',
+            'pending_milli' => '待检', 'amount_minor' => '实收金额', 'inspection_id' => '检验单'], $rows);
         return ['title' => $receipt['number'], 'links' => $links,
             'details' => ['采购单号' => $receipt['purchase_number'], '收货日期' => $receipt['received_on']],
-            'tables' => [$this->table('收货与检验', ['id' => '收货行号', 'code' => '物料', 'lot_code' => '批号',
-                'lot_id' => '库存记录', 'qty_milli' => '实收', 'accepted_milli' => '放行', 'rejected_milli' => '拒收',
-                'pending_milli' => '待检', 'amount_minor' => '实收金额', 'inspection_id' => '检验单'], $rows)]];
+            'tables' => [$lineTable + ['class' => 'receipt-details']]];
     }
 
     private function inventory(?int $id, int $before): array

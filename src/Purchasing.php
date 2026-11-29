@@ -154,9 +154,11 @@ final class Purchasing extends Service
         $result = $this->db->row('SELECT r.*,p.number AS purchase_number FROM receipts r JOIN purchase_orders p ON p.id=r.order_id
             WHERE r.org_id=? AND r.id=?', [$org, $id]);
         Value::assert($result !== null, '收货单不存在。', 404);
-        $result['lines'] = $this->db->rows('SELECT l.*,s.lot_code,i.code,c.id AS inspection_id,c.state AS inspection_state,
+        $result['lines'] = $this->db->rows('SELECT l.*,s.lot_code,i.code,i.base_uom,storage.code AS location_code,
+            c.id AS inspection_id,c.state AS inspection_state,
             c.accepted_milli,c.rejected_milli,c.qty_milli-c.accepted_milli-c.rejected_milli-c.rework_milli AS pending_milli
             FROM receipt_lines l JOIN stock_lots s ON s.id=l.lot_id JOIN items i ON i.id=s.item_id
+            JOIN locations storage ON storage.org_id=l.org_id AND storage.id=l.location_id
             JOIN inspection_cases c ON c.lot_id=l.lot_id AND c.org_id=l.org_id
             WHERE l.org_id=? AND l.receipt_id=? ORDER BY l.id', [$org, $id]);
         return $result;
