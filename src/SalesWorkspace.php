@@ -20,6 +20,7 @@ final class SalesWorkspace extends WorkspaceScreen
         $demands = $order['demands'];
         foreach ($demands as &$row) {
             $row['outstanding_milli'] = (int) $row['qty_milli'] - (int) $row['dispatched_milli'];
+            $row['promised_milli'] = in_array($row['state'], ['released', 'fulfilled'], true) ? $row['qty_milli'] : null;
             $row['_links']['id'] = WebView::url('sales', $id, ['demand' => $row['id']]);
         }
         unset($row);
@@ -30,20 +31,32 @@ final class SalesWorkspace extends WorkspaceScreen
         $forms = $this->orderForms($order, $chosen, $dispositions);
         $tables = [];
         $links = [];
+        $commitment = [];
         if ($chosen !== null) {
             $reservations = (new Shipping($this->db, $this->scope))->reservations((int) $chosen['id']);
             [$reservationForms, $links] = $this->reservationForms($order, $chosen, $reservations);
+            array_unshift($links, $this->link('查看来源订单 ' . $order['number'], 'sales', $id));
             array_push($forms, ...$reservationForms);
             $tables[] = $this->table('需求 #' . $chosen['id'] . ' 的库存分配', ['id' => '分配编号', 'lot_code' => '批号',
                 'location_code' => '库位', 'remaining_milli' => '未发数量'], $reservations);
+            $unit = ' ' . $chosen['base_uom'];
+            $commitment = [
+                '来源订单' => $order['number'] . ' · 第 ' . $chosen['line_no'] . ' 行 / 第 ' . $chosen['delivery_no'] . ' 批',
+                '承诺量' => $chosen['promised_milli'] === null ? WebView::state($chosen['state'])
+                    : WebView::scaled($chosen['promised_milli'], 3) . $unit,
+                '已交量' => WebView::scaled($chosen['dispatched_milli'], 3) . $unit,
+                '未交量' => WebView::scaled($chosen['outstanding_milli'], 3) . $unit
+                    . ($chosen['state'] === 'cancelled' ? ' · 已取消' : ''),
+            ];
         }
         return ['title' => $order['number'], 'parent' => ['sales', '销售订单'], 'forms' => $forms, 'links' => $links, 'details' => [
+            ...$commitment,
             '客户' => $order['customer'], '状态' => WebView::state($order['state']), '登记时间（UTC）' => $order['created_at'],
             '冻结时间（UTC）' => $order['frozen_at'],
         ], 'tables' => [
             ...$tables,
             $this->table('交货计划', ['id' => '需求编号', 'line_no' => '销售行次', 'delivery_no' => '交货批次', 'code' => '物料',
-                'due_on' => '交期', 'qty_milli' => '需求', 'base_uom' => '单位', 'unit_price_minor' => '单价',
+                'due_on' => '交期', 'qty_milli' => '需求', 'base_uom' => '单位', 'unit_price_minor' => '单价', 'promised_milli' => '承诺量',
                 'allocated_milli' => '已分配', 'dispatched_milli' => '已交付', 'outstanding_milli' => '未交付', 'state' => '状态', 'version' => '版本'], $demands),
             $this->table('变更处置', ['id' => '处置编号', 'demand_id' => '需求编号', 'source_kind' => '来源',
                 'source_id' => '关联单据', 'qty_milli' => '数量', 'state' => '状态', 'reason' => '原因'], $dispositions),

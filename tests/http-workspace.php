@@ -348,8 +348,10 @@ $sale = $client->post('create-sale', ['number' => 'SO-HTTP-OUTBOUND', 'customer'
 same(201, $sale['status'], 'Sales can split one line into two confirmed dates');
 [$firstDemand, $secondDemand] = $sale['body']['demand_ids'];
 $saleOrder = $sale['body']['order_id'];
+$saleCommitment = '/?page=sales&id=' . $saleOrder . '&demand=' . $firstDemand;
+same('草稿', $client->get($saleCommitment)['body']['details']['承诺量'], 'Draft quantity is not a published sales commitment');
 same([$firstDemand, $secondDemand], $client->post('freeze-sale', ['id' => $saleOrder], $csrf)['body']['demand_ids'], 'Both sales installments freeze together');
-$demandScreen = $client->get('/?page=sales&id=' . $saleOrder . '&demand=' . $firstDemand, false);
+$demandScreen = $client->get($saleCommitment, false);
 same(true, str_contains($demandScreen['body'], 'HTTP-OUTBOUND / SHIP-DOCK · 2'), 'Worklist shows the unallocated balance by batch and bin');
 $holdInput = ['demand' => $firstDemand, 'stock_bin' => $outboundLot . ':' . $dock, 'quantity' => '1', 'request_key' => 'hold-outbound-' . $tag];
 $reserved = $client->post('reserve-stock', $holdInput, $csrf);
@@ -368,8 +370,23 @@ same(201, $sent['status'], 'Delivery uses the active reservation');
 same(350, $sent['body']['lines'][0]['revenue_minor'], 'Dispatch posts the sales amount from the frozen order');
 same(100, $sent['body']['lines'][0]['cogs_minor'], 'Dispatch posts the exact batch carrying cost');
 same($sent['body']['shipment_id'], $client->post('dispatch-delivery', $sentInput, $csrf)['body']['shipment_id'], 'Dispatch replay does not ship a second time');
+$commitment = $client->get($saleCommitment)['body'];
+same(['来源订单' => 'SO-HTTP-OUTBOUND · 第 1 行 / 第 1 批', '承诺量' => '2 ea', '已交量' => '1 ea', '未交量' => '1 ea'],
+    array_intersect_key($commitment['details'], array_flip(['来源订单', '承诺量', '已交量', '未交量'])),
+    'Partial dispatch shows the source order, confirmed quantity, shipped volume, and open volume together');
+same('/?page=sales&id=' . $saleOrder, $commitment['links'][0]['url'], 'The commitment points to its source order');
+if ($evidence = getenv('ERP_TEST_SALES_BROWSER_EVIDENCE')) {
+    $salesEmail = 'workspace-sales-' . $tag . '@example.test';
+    $master->addMember('Sales representative', $salesEmail, $password, 'sales');
+    $browser = proc_open(['python', '-B', __DIR__ . '/sales-browser.py', $evidence], [0 => STDIN, 1 => STDOUT, 2 => STDERR],
+        $pipes, dirname(__DIR__), getenv() + ['ERP_BROWSER_EMAIL' => $salesEmail, 'ERP_BROWSER_PASSWORD' => $password,
+            'ERP_BROWSER_ORDER_ID' => (string) $saleOrder, 'ERP_BROWSER_DEMAND_ID' => (string) $firstDemand]);
+    same(true, is_resource($browser), 'Start sales commitment browser check');
+    same(0, proc_close($browser), 'Sales commitment and source-order navigation verified');
+}
 $cancelDemand = $client->post('cancel-demand', ['id' => $firstDemand, 'reason' => 'Customer cancelled the remainder'], $csrf);
 same(200, $cancelDemand['status'], 'Sales can cancel the remaining volume after a partial delivery');
+same('1 ea · 已取消', $client->get($saleCommitment)['body']['details']['未交量'], 'The cancelled remainder is identified explicitly');
 $disposition = $cancelDemand['body']['dispositions'][0];
 same('shipping', $disposition['source_kind'], 'Cancel preserves a traceable disposition for the already dispatched units');
 same('resolved', $client->post('resolve-disposition', ['id' => $disposition['id'],
