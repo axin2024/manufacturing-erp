@@ -17,9 +17,10 @@ final class FinanceWorkspace extends WorkspaceScreen
             'finance' => $this->periods($period),
             'receivables', 'payables' => $this->balances($page, $id, $before, WebInput::stringParameter($parameters, 'open') === '1'),
             'bill' => $this->bill($id),
-            'journals' => $this->journals($id, $before, $period),
+            'journals' => $this->journals($id, $before, $period, WebInput::stringParameter($parameters, 'account'),
+                WebInput::stringParameter($parameters, 'cutoff')),
             'trial' => $this->trial(WebInput::stringParameter($parameters, 'cutoff', gmdate('Y-m-d'))),
-            'intercompany' => $this->intercompany($before, WebInput::optionalId($parameters, 'target')),
+            'intercompany' => $this->intercompany($id, $before, WebInput::optionalId($parameters, 'target')),
         };
     }
 
@@ -55,14 +56,33 @@ final class FinanceWorkspace extends WorkspaceScreen
             'details' => ['状态' => WebView::state($state), '截止日期' => $snapshot['cutoff_on'],
                 '快照摘要' => $record['digest'] ?? null],
             'tables' => [
-                $this->table('关期待处理事项', ['kind' => '原因', 'period_start' => '期间', 'journal_id' => '凭证号',
-                    'direction' => '业务方向', 'number' => '调拨单号', 'source_matched' => '调出匹配',
+                $this->table('关期待处理事项', ['evidence' => '原因与核对入口', 'period_start' => '期间', 'journal_id' => '凭证号',
+                    'currency' => '币种', 'direction' => '业务方向', 'number' => '调拨单号', 'source_matched' => '调出匹配',
                     'destination_matched' => '调入匹配', 'book_minor' => '总账金额', 'subledger_minor' => '子账金额'],
-                    $this->scopeLinks($snapshot['blockers'], 'journal_id', 'journals')),
+                    $this->closeEvidence($snapshot['blockers'], $snapshot['cutoff_on'])),
                 $this->table('期末应收应付', ['direction' => '业务方向', 'balance_minor' => '余额'], $snapshot['open_items']),
                 $this->table('工单成本累计', ['element' => '成本要素', 'actual_minor' => '实际金额', 'standard_minor' => '标准金额'], $snapshot['costs']),
                 $this->table('期末试算表', self::TRIAL_COLUMNS, $snapshot['trial']),
             ]];
+    }
+
+    private function closeEvidence(array $rows, string $cutoff): array
+    {
+        foreach ($rows as &$row) {
+            $reference = $row['journal_id'] ?? $row['period_start'] ?? $row['number']
+                ?? (isset($row['direction']) ? WebView::state($row['direction']) : null);
+            $row['evidence'] = WebView::state($row['kind']) . ($reference === null ? '' : ' · ' . $reference);
+            $row['_links']['evidence'] = match ($row['kind']) {
+                'journal_unbalanced' => WebView::url('journals', $row['journal_id']),
+                'earlier_period_open' => WebView::url('finance', null, ['period' => $row['period_start']]),
+                'open_item_difference' => WebView::url('journals', null, ['account' => strtoupper($row['direction']), 'cutoff' => $cutoff]),
+                'wip_difference' => WebView::url('journals', null, ['account' => 'WIP', 'cutoff' => $cutoff]),
+                'intercompany_unmatched' => WebView::url('intercompany', $row['transfer_id']),
+                default => null,
+            };
+        }
+        unset($row);
+        return $rows;
     }
 
     private function balances(string $page, ?int $id, int $before, bool $openOnly): array
@@ -146,17 +166,25 @@ final class FinanceWorkspace extends WorkspaceScreen
                 $this->scopeLinks($bill['matches'], 'receipt_id', 'inbound'))]];
     }
 
-    private function journals(?int $id, int $before, string $period): array
+    private function journals(?int $id, int $before, string $period, string $account, string $cutoff): array
     {
         $ledger = new GeneralLedger($this->db, $this->scope);
         if ($id === null) {
             $selected = $period === '' ? null : Value::day($period);
+            $account = $account === '' ? null : Value::code($account, '会计科目');
+            $cutoff = $cutoff === '' ? null : Value::day($cutoff);
+            $rows = $ledger->journals($before, $selected, $account, $cutoff);
+            $filtered = $account !== null || $cutoff !== null;
             return ['title' => $selected === null ? '会计凭证' : '会计凭证 · ' . substr($selected, 0, 7),
-                'parent' => ['finance', '财务与月结'], 'links' => [$this->export('下载凭证 CSV', 'journals', null, $selected)],
-                'forms' => [$this->adjustmentForm()],
+                'parent' => ['finance', '财务与月结'],
+                'links' => $filtered ? [$this->link('查看全部凭证', 'journals')]
+                    : [$this->export('下载凭证 CSV', 'journals', null, $selected)],
+                'forms' => $filtered ? [] : [$this->adjustmentForm()],
+                'details' => $filtered ? ['会计科目' => $account === null ? null : $account . ' · ' . FinanceLedger::ACCOUNTS[$account],
+                    '币种' => $account === null ? null : $this->scope->currency, '截止日期' => $cutoff] : [],
                 'tables' => [$this->listTable('凭证列表', ['id' => '凭证号', 'period_start' => '期间', 'posted_on' => '入账日',
                     'memo' => '摘要', 'source_kind' => '来源', 'source_id' => '来源编号', 'actor' => '经手人'],
-                    $ledger->journals($before, $selected), 'journals', 'id', ['period' => $selected])]];
+                    $rows, 'journals', 'id', ['period' => $selected, 'account' => $account, 'cutoff' => $cutoff])]];
         }
         $journal = $ledger->journal($id);
         $links = [$this->link('所属会计期间', 'finance', null, ['period' => $journal['period_start']])];
@@ -193,20 +221,33 @@ final class FinanceWorkspace extends WorkspaceScreen
             'tables' => [$this->table('截至 ' . $cutoff . ' 的科目余额', self::TRIAL_COLUMNS, $rows)]];
     }
 
-    private function intercompany(int $before, ?int $target): array
+    private function intercompany(?int $id, int $before, ?int $target): array
     {
-        $list = $this->paged((new Intercompany($this->db, $this->scope))->transfers($before), 'id', 'intercompany');
+        $list = $this->paged((new Intercompany($this->db, $this->scope))->transfers($before, $id), 'id', 'intercompany');
         $rows = $list['rows'];
+        if ($id !== null) {
+            Value::assert($rows !== [], '跨法人调拨单不存在。', 404);
+            $record = $rows[0];
+            $source = (int) $record['source_org_id'] === $this->scope->org;
+            $entry = $this->db->row('SELECT id FROM journals WHERE org_id=? AND source_kind=? AND source_id=?',
+                [$this->scope->org, $source ? 'intercompany_out' : 'intercompany_in', $id]);
+        }
         foreach ($rows as &$row) {
             $side = (int) $row['source_org_id'] === $this->scope->org ? 'source_lot_id' : 'destination_lot_id';
-            $row['_links'][$side] = WebView::url('inventory', (int) $row[$side]);
+            $row['_links'][$side] = isset($row[$side]) ? WebView::url('inventory', (int) $row[$side]) : null;
         }
         unset($row);
-        return ['title' => '跨法人调拨', 'parent' => ['finance', '财务与月结'],
-            ...$this->transferForms($target), 'tables' => [
+        $detail = $id === null ? $this->transferForms($target) : [
+            'details' => ['本方账务' => $entry !== null ? '有对应凭证' : ((int) $record['amount_minor'] === 0 ? '零成本调拨' : '缺少对应凭证')],
+            'links' => $entry === null ? [] : [$this->link('本方调拨凭证 #' . $entry['id'], 'journals', (int) $entry['id'])],
+        ];
+        return ['title' => $id === null ? '跨法人调拨' : $record['number'],
+            'parent' => $id === null ? ['finance', '财务与月结'] : ['intercompany', '跨法人调拨'],
+            ...$detail, 'tables' => [
             $this->table('法人物流及对应金额', ['number' => '调拨单号', 'posted_on' => '入账日', 'source_org' => '调出法人',
                 'destination_org' => '调入法人', 'source_lot_id' => '调出批次', 'destination_lot_id' => '调入批次',
-                'qty_milli' => '数量', 'currency' => '币种', 'amount_minor' => '转移成本'], $rows, null, null, $list['next']),
+                'qty_milli' => '数量', 'currency' => '币种', 'amount_minor' => '转移成本'],
+                $rows, $id === null ? 'intercompany' : null, 'number', $list['next']),
         ]];
     }
 

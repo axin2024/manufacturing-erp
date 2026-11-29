@@ -5,6 +5,7 @@ declare(strict_types=1);
 use ManufacturingErp\BatchWorker;
 use ManufacturingErp\Database;
 use ManufacturingErp\DemoScenario;
+use ManufacturingErp\FinanceLedger;
 use ManufacturingErp\Identity;
 use ManufacturingErp\Inventory;
 use ManufacturingErp\MasterData;
@@ -554,6 +555,76 @@ same('completed', $client->post('decide-inspection', ['id' => $completedWork['bo
     'request_key' => 'work-inspection-http-' . $tag], $csrf)['body']['state'], 'Internal production output is released by quality');
 same('closed', $client->post('close-work', $closeInput, $csrf)['body']['state'], 'Reconciled work order closes in the same ledger');
 
+$financeEmail = 'workspace-close-finance-' . $tag . '@example.test';
+$master->addMember('Closing accountant', $financeEmail, $password, 'finance');
+$financeClient = new WebTestClient($base);
+$financeSession = $financeClient->get('/?page=session')['body'];
+same(200, $financeClient->post('login', ['email' => $financeEmail, 'password' => $password], $financeSession['csrf'])['status'],
+    'Accountant signs in with the finance role');
+$closePeriodPath = '/?page=finance&period=' . $day;
+$followingMonth = date('Y-m-d', strtotime($day . ' +1 month'));
+$earlierPeriod = array_values(array_filter($financeClient->get('/?page=finance&period=' . $followingMonth)['body']['tables'][0]['rows'],
+    static fn (array $row): bool => $row['kind'] === 'earlier_period_open' && $row['period_start'] === $day))[0];
+same($closePeriodPath, $earlierPeriod['_links']['evidence'], 'Earlier open period links to its own review');
+
+$closingLedger = new FinanceLedger($db, $scope);
+$scopeOrg = $scope->org;
+$localDiscrepancy = $closingLedger->post('test_close', 1, $day, 'Synthetic close discrepancy', [
+    $closingLedger->line('AR', 100), $closingLedger->line('AP', -20), $closingLedger->line('WIP', 30), $closingLedger->line('BANK', -110),
+]);
+$futureDiscrepancy = $closingLedger->post('test_close', 2, $followingMonth, 'Following month AR', [
+    $closingLedger->line('AR', 50), $closingLedger->line('BANK', -50),
+]);
+$foreignCurrency = $closingLedger->post('test_close', 3, $day, 'Foreign currency AR', [
+    $closingLedger->line('AR', 60, 'USD'), $closingLedger->line('BANK', -60, 'USD'),
+]);
+$remoteOrganization = $fixture['trade_org_id'];
+$remoteJournal = $transfer['body']['destination_journal_id'];
+$localJournal = $transfer['body']['source_journal_id'];
+$transferId = $transfer['body']['transfer_id'];
+$transferCasePath = '/?page=intercompany&id=' . $transferId;
+$localJournalPath = '/?page=journals&id=' . $localJournal;
+$db->run('UPDATE journal_lines SET debit_minor=debit_minor+1 WHERE org_id=? AND journal_id=? AND line_no=1', [$scopeOrg, $localDiscrepancy]);
+$db->run('UPDATE journal_lines SET debit_minor=debit_minor+1 WHERE org_id=? AND journal_id=? AND line_no=1', [$remoteOrganization, $remoteJournal]);
+try {
+    $blockedReview = $financeClient->get($closePeriodPath)['body'];
+    $blockers = array_column($blockedReview['tables'][0]['rows'], null, 'evidence');
+    $directVoucher = $blockers['凭证借贷失衡 · ' . $localDiscrepancy]['_links']['evidence'];
+    same('会计凭证 #' . $localDiscrepancy, $financeClient->get($directVoucher)['body']['title'], 'Unbalanced voucher opens exact entry');
+    $ar = $blockers['往来余额与总账不符 · 应收']['_links']['evidence'];
+    $ap = $blockers['往来余额与总账不符 · 应付']['_links']['evidence'];
+    $wip = $blockers['在制子账与总账不符']['_links']['evidence'];
+    foreach (['AR' => $ar, 'AP' => $ap, 'WIP' => $wip] as $account => $route) {
+        $voucherList = $financeClient->get($route)['body'];
+        same(true, str_starts_with($voucherList['details']['会计科目'], $account . ' · '), 'Close routes to the matching account');
+        same('CNY', $voucherList['details']['币种'], 'Subledger comparison uses the organization currency');
+        same(date('Y-m-t', strtotime($day)), $voucherList['details']['截止日期'], 'Evidence uses the same review cutoff');
+        $ids = array_column($voucherList['tables'][0]['rows'], 'id');
+        same(true, in_array($localDiscrepancy, $ids, true), 'Matching account journal appears in the ledger evidence');
+        same([], array_values(array_intersect([$futureDiscrepancy, $foreignCurrency, $adjusted['body']['journal_id']], $ids)),
+            'Evidence excludes future, wrong currency and unrelated accounts');
+    }
+    same($transferCasePath, $blockers['跨法人出入账未配对 · TRANSFER-HTTP']['_links']['evidence'], 'Pairing failure opens the exact transfer');
+    $transferCase = $financeClient->get($transferCasePath)['body'];
+    same([$transferId], array_column($transferCase['tables'][0]['rows'], 'id'), 'Transfer detail contains only the requested transfer');
+    same([$localJournalPath], array_column($transferCase['links'], 'url'), 'Transfer only links the active organization’s voucher');
+    same(404, $financeClient->get('/?page=journals&id=' . $remoteJournal)['status'], 'Counterparty journals stay in the counterparty ledger');
+
+    if ($financeEvidence = getenv('ERP_TEST_FISCAL_BROWSER_EVIDENCE')) {
+        $financeBrowser = proc_open(['python', '-B', __DIR__ . '/fiscal-evidence-browser.py', $financeEvidence],
+            [0 => STDIN, 1 => STDOUT, 2 => STDERR], $financePipes, dirname(__DIR__),
+            getenv() + ['ERP_BROWSER_EMAIL' => $financeEmail, 'ERP_BROWSER_PASSWORD' => $password, 'ERP_BROWSER_FISCAL_PAGE' => $closePeriodPath,
+                'ERP_BROWSER_AR_LEDGER' => $ar, 'ERP_BROWSER_WIP_LEDGER' => $wip, 'ERP_BROWSER_BLOCKED_JOURNAL' => $directVoucher,
+                'ERP_BROWSER_TRANSFER_PAGE' => $transferCasePath, 'ERP_BROWSER_TRANSFER_JOURNAL' => $localJournalPath]);
+        same(true, is_resource($financeBrowser), 'Start the fiscal evidence browser check');
+        same(0, proc_close($financeBrowser), 'Accountants can follow monthly close evidence by keyboard at both widths');
+    }
+} finally {
+    $db->run('UPDATE journal_lines SET debit_minor=debit_minor-1 WHERE org_id=? AND journal_id=? AND line_no=1', [$remoteOrganization, $remoteJournal]);
+    $db->run('DELETE FROM journal_lines WHERE org_id=? AND journal_id IN (?,?,?)', [$scopeOrg, $localDiscrepancy, $futureDiscrepancy, $foreignCurrency]);
+    $db->run('DELETE FROM journals WHERE org_id=? AND id IN (?,?,?)', [$scopeOrg, $localDiscrepancy, $futureDiscrepancy, $foreignCurrency]);
+}
+
 $closed = $client->post('close-period', ['period' => $day], $csrf);
 same(200, $closed['status'], 'Financial period closes through the authorized HTTP action');
 same($closed['body']['digest'], $client->get('/?page=finance&period=' . $day)['body']['details']['快照摘要'],
@@ -612,6 +683,7 @@ $other->post('login', ['email' => $foreignEmail, 'password' => $password], $othe
 same(404, $other->get('/?page=jobs&id=' . $jobId)['status'], 'Unrelated organization cannot query a task by its ID');
 same(404, $other->get('/?page=jobs&id=' . $watchId)['status'], 'Unrelated organizations cannot read a matched supplier event');
 same(404, $other->get($receipt)['status'], 'An unrelated organization cannot query a receipt');
+same(404, $other->get($transferCasePath)['status'], 'An unrelated ledger cannot follow the exact intercompany evidence');
 same(404, $other->get($tracePath)['status'], 'An unrelated organization cannot trace the plan shortage');
 same(404, $other->get('/?page=export&kind=lot-trace&id=' . $stock['substitute_lot_id'], false)['status'], 'Cross-tenant CSV request is refused');
 same(404, $other->get('/?page=vendors&id=' . $contract)['status'], 'Cross-tenant vendor order lookup is refused');

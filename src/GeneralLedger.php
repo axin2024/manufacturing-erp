@@ -31,15 +31,26 @@ final class GeneralLedger extends Service
             }), 'finance');
     }
 
-    public function journals(int $before = PHP_INT_MAX, ?string $period = null): array
+    public function journals(int $before = PHP_INT_MAX, ?string $period = null, ?string $account = null, ?string $cutoff = null): array
     {
         $this->requireRole('finance');
-        if ($period === null) {
-            return $this->db->rows('SELECT j.*,u.name AS actor FROM journals j JOIN users u ON u.id=j.actor_id
-                WHERE j.org_id=? AND j.id<? ORDER BY j.id DESC LIMIT 51', [$this->scope->org, $before]);
+        $query = 'SELECT j.*,u.name AS actor FROM journals j JOIN users u ON u.id=j.actor_id WHERE j.org_id=? AND j.id<?';
+        $values = [$this->scope->org, $before];
+        if ($period !== null) {
+            $query .= ' AND j.period_start=?';
+            $values[] = Value::day($period);
         }
-        return $this->db->rows('SELECT j.*,u.name AS actor FROM journals j JOIN users u ON u.id=j.actor_id
-            WHERE j.org_id=? AND j.period_start=? AND j.id<? ORDER BY j.id DESC LIMIT 51', [$this->scope->org, Value::day($period), $before]);
+        if ($cutoff !== null) {
+            $query .= ' AND j.posted_on<=?';
+            $values[] = Value::day($cutoff);
+        }
+        if ($account !== null) {
+            Value::assert(isset(FinanceLedger::ACCOUNTS[$account]), '会计科目不存在。');
+            $query .= ' AND EXISTS (SELECT 1 FROM journal_lines l WHERE l.org_id=j.org_id AND l.journal_id=j.id
+                AND l.account_code=? AND l.currency=?)';
+            array_push($values, $account, $this->scope->currency);
+        }
+        return $this->db->rows($query . ' ORDER BY j.id DESC LIMIT 51', $values);
     }
 
     public function journal(int $id): array

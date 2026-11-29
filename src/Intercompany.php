@@ -32,14 +32,18 @@ final class Intercompany extends Service
         });
     }
 
-    public function transfers(int $before = PHP_INT_MAX): array
+    public function transfers(int $before = PHP_INT_MAX, ?int $id = null): array
     {
         $this->requireRole('finance');
         $org = $this->scope->org;
-        return $this->db->rows('SELECT t.*,a.code AS source_org,b.code AS destination_org FROM intercompany_transfers t
+        $query = 'SELECT t.*,a.code AS source_org,b.code AS destination_org FROM intercompany_transfers t
             JOIN organizations a ON a.id=t.source_org_id JOIN organizations b ON b.id=t.destination_org_id
-            WHERE t.tenant_id=? AND (t.source_org_id=? OR t.destination_org_id=?) AND t.id<? ORDER BY t.id DESC LIMIT 51',
-            [$this->scope->tenant, $org, $org, $before]);
+            WHERE t.tenant_id=? AND (t.source_org_id=? OR t.destination_org_id=?)';
+        $scope = [$this->scope->tenant, $org, $org];
+        if ($id !== null) {
+            return $this->db->rows($query . ' AND t.id=?', [...$scope, $id]);
+        }
+        return $this->db->rows($query . ' AND t.id<? ORDER BY t.id DESC LIMIT 51', [...$scope, $before]);
     }
 
     private function postPair(string $number, Scope $target, int $lot, int $from, int $to, string $code, int $quantity, string $date): array
