@@ -6,6 +6,13 @@ use ManufacturingErp\WebView;
         <a class="breadcrumb" href="<?= WebView::e(WebView::url($screen['parent'][0])) ?>"><?= WebView::e($screen['parent'][1]) ?></a>
     <?php endif; ?>
     <h1><?= WebView::e($screen['title']) ?></h1>
+    <?php if (isset($screen['header_details'])): ?>
+        <dl class="record" aria-label="物料单位与归属">
+            <?php foreach ($screen['header_details'] as $name => $value): ?>
+                <div><dt><?= WebView::e($name) ?></dt><dd><?= WebView::e($value) ?></dd></div>
+            <?php endforeach; ?>
+        </dl>
+    <?php endif; ?>
 </div>
 <?php if (($screen['links'] ?? []) !== []): ?>
     <div class="toolbar" aria-label="相关页面">
@@ -68,7 +75,7 @@ use ManufacturingErp\WebView;
 <?php endif; ?>
 <?php if (isset($screen['details'])): ?>
     <dl class="record">
-        <?php foreach ($screen['details'] as $name => $value): ?>
+        <?php foreach (array_diff_key($screen['details'], $screen['header_details'] ?? []) as $name => $value): ?>
             <div><dt><?= WebView::e($name) ?></dt><dd><?= WebView::e($value ?? '—') ?></dd></div>
         <?php endforeach; ?>
     </dl>
@@ -139,6 +146,7 @@ use ManufacturingErp\WebView;
         <?php endforeach; ?>
     </section>
 <?php endif; ?>
+<?php if (!empty($screen['forms_beside_tables'])): ?><div class="related-editor"><?php endif; ?>
 <?php if (($screen['forms'] ?? []) !== []): ?>
     <section class="form-tray" aria-label="可用操作">
         <?php foreach ($screen['forms'] as $form): ?>
@@ -212,3 +220,4 @@ use ManufacturingErp\WebView;
         <?php if ($table['next'] !== null): ?><a class="page-link" href="<?= WebView::e($table['next']) ?>">下一页 →</a><?php endif; ?>
     </section>
 <?php endforeach; ?>
+<?php if (!empty($screen['forms_beside_tables'])): ?></div><?php endif; ?>

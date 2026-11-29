@@ -528,11 +528,34 @@ $component = $planner->post('add-item', ['code' => 'SET-PART'] + $itemData, $pla
 $alternative = $planner->post('add-item', ['code' => 'SET-ALT'] + $itemData, $plannerCsrf)['body']['item_id'];
 $product = $planner->post('add-item', ['code' => 'SET-PRODUCT', 'name' => 'Fixture assembly', 'sourcing' => 'manufacture'] + $itemData,
     $plannerCsrf)['body']['item_id'];
+$materialPage = '/?page=master&id=' . $component;
+same(['基础单位' => 'ea', '归属工厂' => '未配置归属工厂'], $planner->get($materialPage)['body']['header_details'],
+    'An unassigned legacy material identifies its base unit without inventing a factory');
+foreach (['CELL-A' => 'Assembly factory', 'CELL-B' => 'Packing factory'] as $code => $name) {
+    $site = $client->post('create-network-site', ['request_key' => 'material-' . $code, 'code' => $code, 'name' => $name], $csrf);
+    same(200, $site['status'], 'Register the material factory');
+    same(200, $planner->post('map-site-item', ['site' => $site['body']['site_id'], 'item' => $component], $plannerCsrf)['status'],
+        'Assign the material through the workbench');
+}
 $tomorrow = (new DateTimeImmutable($day))->modify('+1 day')->format('Y-m-d');
 same(201, $planner->post('publish-conversion', ['item' => $component, 'uom' => 'box', 'effective_on' => $day, 'factor' => '5'], $plannerCsrf)['status'],
     'Planner publishes a packaging conversion');
 same(201, $planner->post('publish-conversion', ['item' => $component, 'uom' => 'box', 'effective_on' => $tomorrow, 'factor' => '6'], $plannerCsrf)['status'],
     'Future conversion can coexist with the current one');
+$materialScreen = $planner->get($materialPage)['body'];
+same(['基础单位' => 'ea', '归属工厂' => 'CELL-A · Assembly factory、CELL-B · Packing factory'], $materialScreen['header_details'],
+    'The material header reads persisted factory ownership and base unit');
+same([['1 box = 6 ea', $tomorrow], ['1 box = 5 ea', $day]], array_map(
+    static fn(array $row): array => [$row['relationship'], $row['effective_on']], $materialScreen['tables'][0]['rows']),
+    'The editor reference distinguishes the two published conversion versions');
+same(404, $other->get($materialPage)['status'], 'An unrelated organization cannot query material factory ownership');
+if ($evidence = getenv('ERP_TEST_MATERIAL_BROWSER_EVIDENCE')) {
+    $browser = proc_open(['python', '-B', __DIR__ . '/material-browser.py', $evidence], [0 => STDIN, 1 => STDOUT, 2 => STDERR],
+        $pipes, dirname(__DIR__), getenv() + ['ERP_BROWSER_EMAIL' => $setupEmail, 'ERP_BROWSER_PASSWORD' => $password,
+            'ERP_BROWSER_MATERIAL' => $materialPage, 'ERP_BROWSER_EFFECTIVE_ON' => $day]);
+    same(true, is_resource($browser), 'Start material editor browser check');
+    same(0, proc_close($browser), 'Material header, responsive editor and published conversion verified');
+}
 $center = $planner->post('add-center', ['department' => $department, 'code' => 'CELL', 'name' => 'Assembly cell'], $plannerCsrf)['body']['center_id'];
 $machine = $planner->post('add-machine', ['center' => $center, 'code' => 'BENCH', 'name' => 'Bench press'], $plannerCsrf)['body']['machine_id'];
 $shift = ['center' => $center, 'starts_at' => $day . 'T08:00', 'ends_at' => $day . 'T16:00'];

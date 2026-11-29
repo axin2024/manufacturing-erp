@@ -108,18 +108,29 @@ final class SetupWorkspace extends WorkspaceScreen
     private function item(int $id, int $before): array
     {
         $item = $this->organizationItem($id);
+        $sites = $this->db->rows('SELECT s.code,s.name FROM network_site_items m JOIN network_sites s
+            ON s.org_id=m.org_id AND s.id=m.site_id WHERE m.org_id=? AND m.item_id=? ORDER BY s.code', [$this->scope->org, $id]);
+        $ownership = $sites === [] ? '未配置归属工厂' : implode('、', array_map(
+            static fn(array $site): string => $site['code'] . ' · ' . $site['name'], $sites));
         $forms = $this->scope->can('planner') ? [$this->form('发布单位换算版本', 'publish-conversion', [
             $this->field('uom', '交易单位', 'text', ['maxlength' => 24]), $this->dateField('effective_on', '生效日'),
             $this->quantityField('factor', '每交易单位折合基础单位数量'),
         ], ['item' => $id], '收货和工程单据保留当时使用的换算率。')] : [];
         $conversions = $this->paged($this->db->rows('SELECT id,uom,effective_on,factor_milli FROM unit_conversions
             WHERE org_id=? AND item_id=? AND id<? ORDER BY id DESC LIMIT 51', [$this->scope->org, $id, $before]), 'id', 'master', $id);
+        foreach ($conversions['rows'] as &$conversion) {
+            $conversion['relationship'] = '1 ' . $conversion['uom'] . ' = '
+                . WebView::scaled($conversion['factor_milli'], 3) . ' ' . $item['base_uom'];
+        }
+        unset($conversion);
         return ['title' => $item['code'] . ' · ' . $item['name'], 'parent' => ['master', '物料目录'], 'forms' => $forms,
+            'header_details' => ['基础单位' => $item['base_uom'], '归属工厂' => $ownership],
+            'forms_beside_tables' => $forms !== [],
             'links' => $this->scope->can('planner', 'production') ? [$this->link('查看工程版本', 'engineering', $id)] : [],
             'details' => ['物料编号' => $id, '基础单位' => $item['base_uom'], '供应策略' => WebView::state($item['sourcing']),
                 '提前期（天）' => $item['lead_days'], '标准单价' => WebView::scaled($item['standard_cost_minor'], 2) . ' ' . $this->scope->currency],
-            'tables' => [$this->table('已发布单位换算', ['id' => '版本号', 'uom' => '交易单位', 'effective_on' => '生效日',
-                'factor_milli' => '折合基础单位数量'], $conversions['rows'], null, null, $conversions['next'])]];
+            'tables' => [$this->table('已发布单位换算', ['id' => '版本号', 'effective_on' => '生效日',
+                'relationship' => '换算关系'], $conversions['rows'], null, null, $conversions['next'])]];
     }
 
     private function locationsList(int $before): array

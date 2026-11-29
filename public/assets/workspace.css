@@ -89,6 +89,7 @@ textarea { resize: vertical; font-family: ui-monospace, Consolas, monospace; }
 .primary { background: var(--teal); border: 1px solid var(--teal); color: white; padding: 9px 14px; font-weight: 620; }
 .primary:hover { background: var(--deep); }
 .form-tray { display: grid; gap: 8px; }
+.related-editor { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; }
 .operation { background: var(--paper); border: 1px solid var(--line); border-radius: 10px; }
 .operation summary { cursor: pointer; padding: 11px 15px; font-weight: 650; color: var(--teal); }
 .operation form { padding: 0 16px 16px; }
@@ -124,6 +125,7 @@ textarea { resize: vertical; font-family: ui-monospace, Consolas, monospace; }
 td.numeric { text-align: right; white-space: nowrap; }
 tr:target { background: #e7eff9; }
 @media (max-width: 850px) {
+    .related-editor { grid-template-columns: minmax(0, 1fr); }
     .topbar { padding: 12px 18px; flex-wrap: wrap; }
     .account { flex-wrap: wrap; }
     .organization select { max-width: min(48vw, 300px); }
