@@ -125,14 +125,22 @@ final class TransitWorkspace extends WorkspaceScreen
                 $pair['_links']['pair_id'] = WebView::url('eliminations',$pair['pair_id'],$query);
             }
             unset($pair);
-            $tables[] = $this->table('分币种抵销汇总',['currency'=>'本位币','ar_minor'=>'累计应收','ap_minor'=>'累计应付',
-                'matched_minor'=>'按交易配对','outstanding_minor'=>'未配平金额合计'],array_values($groups));
+            $tables[] = $this->table('分币种抵销汇总',['currency'=>'本位币','ar_minor'=>'累计应收',
+                'outstanding_minor'=>'未配平金额合计','ap_minor'=>'累计应付','matched_minor'=>'按交易配对'],array_values($groups));
         }
-        $tables[] = $this->table('内部交易',['pair_id'=>'交易编号','dispatch_ref'=>'发运单','shipment_lot'=>'发运批次','currency'=>'币种',
-            'period_ar_minor'=>'期间应收','period_ap_minor'=>'期间应付','ar_minor'=>'截至期末应收','ap_minor'=>'截至期末应付',
-            'matched_minor'=>'可抵销','remaining_minor'=>'单边差额','dispatch_journal'=>'发出凭证'],$pairs);
+        $tables[] = $this->table('内部交易',['pair_id'=>'交易编号','currency'=>'币种','ar_minor'=>'截至期末应收',
+            'remaining_minor'=>'单边差额','ap_minor'=>'截至期末应付','matched_minor'=>'可抵销','period_ar_minor'=>'期间应收',
+            'period_ap_minor'=>'期间应付','dispatch_ref'=>'发运单','shipment_lot'=>'发运批次','dispatch_journal'=>'发出凭证'],$pairs);
+        $details = [];
         if ($id!==null) {
             $pair = $pairs[0];
+            $currency = $pair['currency'];
+            $details = [
+                '截至期末应收'=>$currency.' '.WebView::display('ar_minor',$pair['ar_minor']),
+                '单边差额'=>$currency.' '.WebView::display('remaining_minor',$pair['remaining_minor']),
+                '截至期末应付'=>$currency.' '.WebView::display('ap_minor',$pair['ap_minor']),
+                '交易编号'=>'#'.$pair['pair_id'],
+            ];
             $tables[] = $this->table('对应收货批',['receipt_ref'=>'本厂收货单','received_on'=>'日期','destination_lot'=>'子批号',
                 'accepted_milli'=>'实收量','ap_minor'=>'应付金额','receipt_journal'=>'收货凭证'],$pair['receipts']);
             $identity = new Identity($this->db);
@@ -157,7 +165,8 @@ final class TransitWorkspace extends WorkspaceScreen
             }
         }
         return ['title'=>'集团往来抵销','filters'=>[$this->field('since','期间起始','date',['value'=>$since]),
-            $this->field('through','期间截止','date',['value'=>$through])],'filter_parameters'=>$id===null?[]:['id'=>$id],'tables'=>$tables];
+            $this->field('through','期间截止','date',['value'=>$through])],'filter_parameters'=>$id===null?[]:['id'=>$id],
+            'tables'=>$tables] + ($details === [] ? [] : ['details'=>$details]);
     }
 
     private function mayHandle(int $org,int $site): bool

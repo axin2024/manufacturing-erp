@@ -1,6 +1,7 @@
 param(
     [Parameter(Mandatory)][string]$MysqlBin,
-    [string]$ScratchRoot = [IO.Path]::GetTempPath()
+    [string]$ScratchRoot = [IO.Path]::GetTempPath(),
+    [switch]$FinanceBrowser
 )
 $ErrorActionPreference = 'Stop'
 $MysqlBin = (Resolve-Path -LiteralPath $MysqlBin).Path
@@ -106,6 +107,10 @@ try {
         retry = $replayed
     } | ConvertTo-Json -Depth 12
     $report | Set-Content -LiteralPath "$run/result.json" -Encoding utf8
+    if ($FinanceBrowser) {
+        python -B "$PSScriptRoot/network-finance-browser.py" $manifest $run.FullName
+        if ($LASTEXITCODE) { throw 'Intercompany reconciliation browser verification failed' }
+    }
     Write-Output $report
 } finally {
     Stop-Web
