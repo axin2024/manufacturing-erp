@@ -160,7 +160,12 @@ final class Workspace extends WorkspaceScreen
         $run = $planning->run($id, $after, $diffAfter);
         $need = $this->paged($run['requirements'], 'ref', 'planning', $id, 'after', ['diff_after' => $diffAfter]);
         foreach ($need['rows'] as &$row) {
-            $row['_links']['ref'] = WebView::url('planning', $id, ['ref' => $row['ref'], 'after' => $after, 'diff_after' => $diffAfter]);
+            $url = WebView::url('planning', $id, ['ref' => $row['ref'], 'after' => $after, 'diff_after' => $diffAfter]) . '#planning-trace';
+            $row['_anchor'] = 'requirement-' . $row['ref'];
+            $row['_links']['ref'] = $url;
+            if ($row['shortage_milli'] > 0) {
+                $row['_links']['shortage_milli'] = $url;
+            }
             $row['ref'] = '查供需';
         }
         unset($row);
@@ -172,15 +177,44 @@ final class Workspace extends WorkspaceScreen
             $this->table('与上一次运行的差异', ['code' => '物料', 'change_kind' => '类型', 'previous_values' => '上次', 'current_values' => '本次'],
                 $differences['rows'], null, null, $differences['next']),
         ];
+        $tables[0]['class'] = 'net-requirements';
+        $trace = [];
         if ($ref !== '') {
-            array_unshift($tables, $this->table('供需关联详情', ['source_kind' => '来源', 'source_id' => '记录号',
-                'available_on' => '可用日期', 'qty_milli' => '冲抵数量'], $planning->pegging($id, $ref)));
+            [$requirement, $pegs] = $planning->trace($id, $ref);
+            $sources = [];
+            $root = $requirement['root_kind'] === 'work' ? '工单需求' : '销售交付需求';
+            $sources[] = ['label' => $root . ' #' . $requirement['root_id']];
+            if ($requirement['work_order'] !== null) {
+                $sources[] = $this->link($requirement['work_number'], 'work', (int) $requirement['work_order']);
+            }
+            if ($requirement['sales_order'] !== null && $this->scope->can(...self::MENU['sales'][2])) {
+                $sources[] = ['label' => $requirement['sales_number'], 'url' => WebView::url('sales',
+                    (int) $requirement['sales_order'], ['demand' => $requirement['sales_demand_id']])];
+            }
+            foreach ($pegs as &$peg) {
+                $page = ['stock' => 'inventory', 'purchase' => 'purchases', 'work' => 'work'][$peg['source_kind']];
+                if ($this->scope->can(...self::MENU[$page][2]) && $peg['document_id'] !== null) {
+                    $peg['_links']['document'] = WebView::url($page, (int) $peg['document_id']);
+                } else {
+                    $peg['document'] = null;
+                }
+                unset($peg['document_id']);
+            }
+            unset($peg);
+            $trace = ['planning_trace' => [
+                'code' => $requirement['code'], 'needed_on' => $requirement['needed_on'], 'sources' => $sources,
+                'quantity' => WebView::scaled($requirement['shortage_milli'], 3) . ' ' . $requirement['base_uom'],
+                'back' => WebView::url('planning', $id, ['after' => $after, 'diff_after' => $diffAfter]) . '#requirement-' . $ref,
+            ]];
+            array_unshift($tables, $this->table('供需关联详情', ['document' => '批次或单号',
+                'qty_milli' => '冲抵数量（' . $requirement['base_uom'] . '）', 'source_kind' => '来源',
+                'available_on' => '可用日期', 'source_id' => '记录号'], $pegs));
         }
         $approval = (new ApprovalWorkspace($this->db, $this->scope))->controls('plan', $id, '批准后可将未被占用的建议转成正式采购单或工单。');
         return ['title' => '计划运行 #' . $id, 'parent' => ['planning', '物料需求计划'], 'forms' => $approval['forms'], 'details' => [
             '状态' => WebView::state($run['state']), '基准日期' => $run['as_of'], '需求截点' => $run['horizon_on'],
             '策略' => $run['policy'], '根需求' => $run['stats']['roots'], '建议数' => $run['stats']['proposals'],
-        ] + $approval['details'], 'tables' => $tables];
+        ] + $approval['details'], 'tables' => $tables] + $trace;
     }
 
     private function jobs(?int $id, int $before, ?int $row, int $after, array $parameters): array

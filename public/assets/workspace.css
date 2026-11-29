@@ -72,6 +72,11 @@ th, td { padding: 11px 14px; text-align: left; vertical-align: top; border-top: 
 th { background: #ebf1f8; color: #29425c; font-weight: 650; white-space: nowrap; }
 td { min-width: 68px; max-width: 28rem; overflow-wrap: anywhere; }
 td a { font-weight: 620; }
+.net-requirements :is(th, td):first-child { position: sticky; inset-inline-start: 0; z-index: 1; border-inline-end: 1px solid var(--line); }
+.net-requirements td:first-child { background: var(--paper); font-weight: 650; }
+.net-requirements td:first-child, .net-requirements th:first-child { max-width: 9rem; white-space: normal; }
+.net-requirements a:focus-visible { scroll-margin-inline-start: 9rem; }
+.planning-trace p { margin: 0 18px 12px; overflow-wrap: anywhere; }
 .receipt-details :is(th, td):nth-child(-n+3) { padding-inline: 10px; }
 .receipt-details td:nth-child(-n+3) { font-weight: 650; }
 .receipt-details th:nth-child(-n+3) { background: var(--mint); color: var(--deep); }

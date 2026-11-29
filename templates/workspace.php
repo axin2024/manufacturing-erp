@@ -191,6 +191,25 @@ use ManufacturingErp\WebView;
         <?php endforeach; ?>
     </section>
 <?php endif; ?>
+<?php if (isset($screen['planning_trace'])): ?>
+    <?php $trace = $screen['planning_trace']; ?>
+    <section class="panel planning-trace" id="planning-trace" aria-labelledby="planning-trace-heading" tabindex="-1">
+        <div class="section-title">
+            <h2 id="planning-trace-heading"><?= WebView::e($trace['code']) ?> · 净缺口 <?= WebView::e($trace['quantity']) ?></h2>
+            <a href="<?= WebView::e($trace['back']) ?>">返回原需求行</a>
+        </div>
+        <p>需用日 <?= WebView::e($trace['needed_on']) ?></p>
+        <p>需求来源
+            <?php foreach ($trace['sources'] as $source): ?>
+                · <?php if (isset($source['url'])): ?>
+                    <a href="<?= WebView::e($source['url']) ?>"><?= WebView::e($source['label']) ?></a>
+                <?php else: ?>
+                    <?= WebView::e($source['label']) ?>
+                <?php endif; ?>
+            <?php endforeach; ?>
+        </p>
+    </section>
+<?php endif; ?>
 <?php foreach ($screen['tables'] as $table): ?>
     <section class="panel">
         <div class="section-title"><h2><?= WebView::e($table['title']) ?></h2></div>

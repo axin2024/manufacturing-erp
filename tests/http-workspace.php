@@ -76,6 +76,36 @@ same(true, str_contains($html['headers']['content-security-policy'], "frame-ance
 $sales = $client->get('/?page=sales&id=' . $stock['sales_order_id'], false);
 same(200, $sales['status'], 'Sales details are available in the workspace');
 same(true, str_contains($sales['body'], 'SO-DEVICE-100'), 'Workspace resolves the same sales instance');
+$mrpPlannerEmail = 'workspace-mrp-' . $tag . '@example.test';
+$master->addMember('Material planning operator', $mrpPlannerEmail, $password, 'planner');
+$mrpPlanner = new WebTestClient($base);
+$mrpPlanner->post('login', ['email' => $mrpPlannerEmail, 'password' => $password],
+    $mrpPlanner->get('/?page=session')['body']['csrf']);
+$mrpPath = '/?page=planning&id=' . $stock['planning_run_id'];
+$net = $mrpPlanner->get($mrpPath)['body']['tables'][0];
+same('net-requirements', $net['class'], 'Only the net requirements table pins the material column');
+$netByCode = array_column($net['rows'], null, 'code');
+same(100_000, $netByCode['PIN']['shortage_milli'], 'The original plan preserves the exact pin shortage');
+same(0, $netByCode['MODULE']['shortage_milli'], 'The module is fully covered in the same plan');
+same(false, isset($netByCode['MODULE']['_links']['shortage_milli']), 'Zero shortage remains a plain value');
+$tracePath = explode('#', $netByCode['PIN']['_links']['shortage_milli'], 2)[0];
+$trace = $mrpPlanner->get($tracePath)['body'];
+same('100 件', $trace['planning_trace']['quantity'], 'Shortage details show the selected amount and base unit');
+same('SO-DEVICE-100', $trace['planning_trace']['sources'][1]['label'], 'Shortage points to the original demand order');
+same(200, $mrpPlanner->get($trace['planning_trace']['sources'][1]['url'])['status'], 'Planner can open the referenced demand');
+$pegs = array_column($trace['tables'][0]['rows'], null, 'document');
+same(70_000, $pegs['PIN-OPEN-70']['qty_milli'], 'The historical stock lot contributes precisely 70');
+same(30_000, $pegs['PO-INCOMING-30']['qty_milli'], 'The original purchase order contributes precisely 30');
+same(200, $mrpPlanner->get($pegs['PIN-OPEN-70']['_links']['document'])['status'], 'Planner can open the counted lot');
+same(200, $mrpPlanner->get($pegs['PO-INCOMING-30']['_links']['document'])['status'], 'Planner can open the counted purchase order');
+same(404, $mrpPlanner->get($mrpPath . '&ref=' . str_repeat('0', 64))['status'], 'Unknown requirements cannot resolve inside a valid run');
+if ($evidence = getenv('ERP_TEST_SHORTAGE_BROWSER_EVIDENCE')) {
+    $browser = proc_open(['python', '-B', __DIR__ . '/planning-shortage-browser.py', $evidence],
+        [0 => STDIN, 1 => STDOUT, 2 => STDERR], $pipes, dirname(__DIR__),
+        getenv() + ['ERP_BROWSER_EMAIL' => $mrpPlannerEmail, 'ERP_BROWSER_PASSWORD' => $password, 'ERP_BROWSER_MRP_PAGE' => $mrpPath]);
+    same(true, is_resource($browser), 'Start the planning shortage browser check');
+    same(0, proc_close($browser), 'Planner can identify the material through scrolling and open the exact shortage at both widths');
+}
 $csv = $client->get('/?page=export&kind=lot-trace&id=' . $stock['substitute_lot_id'], false);
 same(200, $csv['status'], 'Browser can download the lot recall CSV');
 same(true, str_starts_with($csv['body'], "\xEF\xBB\xBF"), 'Binary response preserves the CSV BOM');
@@ -524,6 +554,7 @@ $other->post('login', ['email' => $foreignEmail, 'password' => $password], $othe
 same(404, $other->get('/?page=jobs&id=' . $jobId)['status'], 'Unrelated organization cannot query a task by its ID');
 same(404, $other->get('/?page=jobs&id=' . $watchId)['status'], 'Unrelated organizations cannot read a matched supplier event');
 same(404, $other->get($receipt)['status'], 'An unrelated organization cannot query a receipt');
+same(404, $other->get($tracePath)['status'], 'An unrelated organization cannot trace the plan shortage');
 same(404, $other->get('/?page=export&kind=lot-trace&id=' . $stock['substitute_lot_id'], false)['status'], 'Cross-tenant CSV request is refused');
 same(404, $other->get('/?page=vendors&id=' . $contract)['status'], 'Cross-tenant vendor order lookup is refused');
 same(404, $other->get('/?page=journals&id=' . $journal)['status'], 'Cross-tenant journal lookup is refused');

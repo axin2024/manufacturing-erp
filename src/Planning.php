@@ -83,15 +83,44 @@ final class Planning extends Service
         return $run;
     }
 
-    public function pegging(int $run, string $ref): array
+    public function requirement(int $run, string $ref): array
     {
         $this->requireRole('planner', 'buyer', 'production');
         $this->runRecord($run);
         Value::assert((bool) preg_match('/\A[a-f0-9]{64}\z/', $ref), '需求引用格式无效。');
-        Value::assert($this->db->row('SELECT ref FROM mrp_requirements WHERE org_id=? AND run_id=? AND ref=?',
-            [$this->scope->org, $run, $ref]) !== null, '计划明细不存在。', 404);
+        $row = $this->db->row("SELECT r.*,i.code,i.base_uom,s.id AS sales_order,s.number AS sales_number,
+            w.id AS work_order,w.number AS work_number
+            FROM mrp_requirements r JOIN items i ON i.id=r.item_id
+            LEFT JOIN sales_demands d ON d.org_id=r.org_id AND d.id=r.sales_demand_id
+            LEFT JOIN sales_lines l ON l.org_id=d.org_id AND l.id=d.line_id
+            LEFT JOIN sales_orders s ON s.org_id=l.org_id AND s.id=l.order_id
+            LEFT JOIN planning_work_needs n ON r.root_kind='work' AND n.org_id=r.org_id AND n.id=r.root_id
+            LEFT JOIN work_orders w ON w.org_id=n.org_id AND w.id=n.work_id
+            WHERE r.org_id=? AND r.run_id=? AND r.ref=?", [$this->scope->org, $run, $ref]);
+        Value::assert($row !== null, '计划明细不存在。', 404);
+        return $row;
+    }
+
+    public function pegging(int $run, string $ref): array
+    {
+        $this->requirement($run, $ref);
         return $this->db->rows('SELECT source_kind,source_id,available_on,qty_milli FROM mrp_pegs
             WHERE org_id=? AND run_id=? AND requirement_ref=? ORDER BY source_kind,available_on,source_id', [$this->scope->org, $run, $ref]);
+    }
+
+    public function trace(int $run, string $ref): array
+    {
+        $requirement = $this->requirement($run, $ref);
+        $pegs = $this->db->rows("SELECT p.source_kind,p.source_id,p.available_on,p.qty_milli,
+            COALESCE(l.lot_code,o.number,w.number) AS document,COALESCE(l.id,o.id,w.id) AS document_id
+            FROM mrp_pegs p
+            LEFT JOIN stock_lots l ON p.source_kind='stock' AND l.org_id=p.org_id AND l.id=p.source_id
+            LEFT JOIN purchase_lines b ON p.source_kind='purchase' AND b.org_id=p.org_id AND b.id=p.source_id
+            LEFT JOIN purchase_orders o ON o.org_id=b.org_id AND o.id=b.order_id
+            LEFT JOIN work_orders w ON p.source_kind='work' AND w.org_id=p.org_id AND w.id=p.source_id
+            WHERE p.org_id=? AND p.run_id=? AND p.requirement_ref=? ORDER BY p.source_kind,p.available_on,p.source_id",
+            [$this->scope->org, $run, $ref]);
+        return [$requirement, $pegs];
     }
 
     private function runRecord(int $id): array
