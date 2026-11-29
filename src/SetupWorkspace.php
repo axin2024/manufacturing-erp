@@ -18,7 +18,7 @@ final class SetupWorkspace extends WorkspaceScreen
             'locations' => $this->locationsList($before),
             'parties' => $this->partiesList($before),
             'engineering' => $this->engineering($id, $before, $parameters),
-            'bom', 'route' => $this->revision($page, $id),
+            'bom', 'route' => $this->revision($page, $id, $parameters),
             'capacity' => $this->capacity($parameters),
         };
     }
@@ -194,7 +194,7 @@ final class SetupWorkspace extends WorkspaceScreen
                 'created_at' => '发布时间（UTC）'], $list['rows'], $page, 'id', $list['next']);
             $details[$label . '版本'] = $active['id'] ?? '未发布或未到生效日';
             if ($active !== null) {
-                $links[] = $this->link('查看生效' . $label, $page, (int) $active['id']);
+                $links[] = $this->link('查看生效' . $label, $page, (int) $active['id'], $page === 'bom' ? ['on' => $day] : []);
             }
         }
         return ['title' => $item['code'] . ' · ' . $item['name'], 'parent' => ['engineering', 'BOM 与工艺路线'],
@@ -202,13 +202,23 @@ final class SetupWorkspace extends WorkspaceScreen
             'forms' => $forms, 'links' => $links, 'details' => $details, 'tables' => $tables];
     }
 
-    private function revision(string $page, ?int $id): array
+    private function revision(string $page, ?int $id, array $parameters): array
     {
         $this->requireRole('planner', 'production');
         Value::assert($id !== null, '缺少工程版本编号。', 404);
         $engineering = new ProductEngineering($this->db, $this->scope);
+        $tree = [];
         if ($page === 'bom') {
             $record = $engineering->bomRevision($id);
+            $day = Value::day(WebInput::stringParameter($parameters, 'on', $record['effective_on']));
+            if ($day !== $record['effective_on']) {
+                $active = $engineering->activeBomHeader((int) $record['item_id'], $day);
+                Value::assert(($active['id'] ?? null) === $record['id'], '此 BOM 版本在展开基准日无效。', 409);
+            }
+            $tree = ['bom_tree' => $this->bomTree($record, $day)];
+            if (WebInput::stringParameter($parameters, 'branch') === '1') {
+                return ['title' => 'BOM #' . $id, 'tables' => []] + $tree;
+            }
             $components = $this->scopeLinks($record['lines'], 'item_id', 'master');
             $codes = $this->options((new MasterData($this->db, $this->scope))->items(), 'code');
             foreach ($components as &$row) {
@@ -225,8 +235,28 @@ final class SetupWorkspace extends WorkspaceScreen
         }
         $item = $this->organizationItem((int) $record['item_id']);
         return ['title' => ($page === 'bom' ? 'BOM' : '工艺路线') . ' #' . $id,
-            'links' => [$this->link('查看此物料全部版本', 'engineering', (int) $item['id'], ['on' => $record['effective_on']])],
-            'details' => ['物料' => $item['code'] . ' · ' . $item['name'], '生效日' => $record['effective_on']], 'tables' => [$table]];
+            'links' => [$this->link('查看此物料全部版本', 'engineering', (int) $item['id'], ['on' => $day ?? $record['effective_on']])],
+            'details' => ['物料' => $item['code'] . ' · ' . $item['name'], '生效日' => $record['effective_on']], 'tables' => [$table]] + $tree;
+    }
+
+    private function bomTree(array $record, string $day): array
+    {
+        $versions = array_column($this->db->rows('SELECT c.item_id, child.id, child.effective_on
+            FROM bom_components c JOIN boms child ON child.org_id=c.org_id AND child.id=(
+                SELECT b.id FROM boms b WHERE b.org_id=c.org_id AND b.item_id=c.item_id AND b.effective_on<=?
+                ORDER BY b.effective_on DESC LIMIT 1)
+            WHERE c.org_id=? AND c.bom_id=?', [$day, $this->scope->org, $record['id']]), null, 'item_id');
+        $components = [];
+        foreach ($record['lines'] as $line) {
+            $child = $versions[$line['item_id']] ?? null;
+            $components[] = [
+                'code' => $line['code'], 'name' => $line['name'],
+                'quantity' => WebView::scaled($line['qty_per_milli'], 3) . ' ' . $line['base_uom'],
+                'revision_id' => $child['id'] ?? null, 'effective_on' => $child['effective_on'] ?? null,
+                'branch_url' => $child === null ? null : WebView::url('bom', (int) $child['id'], ['on' => $day, 'branch' => 1]),
+            ];
+        }
+        return ['revision_id' => $record['id'], 'effective_on' => $record['effective_on'], 'on' => $day, 'components' => $components];
     }
 
     private function capacity(array $parameters): array

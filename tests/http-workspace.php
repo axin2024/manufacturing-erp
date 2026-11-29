@@ -614,6 +614,46 @@ $nextBom = $planner->post('publish-bom', $bomData, $plannerCsrf)['body'];
 same(12_000, $planner->get($nextBom['url'])['body']['tables'][0]['rows'][0]['qty_per_milli'], 'New BOM applies the new version of the conversion');
 $bomAt = $planner->get($engineering . '&on=' . $tomorrow)['body'];
 same($nextBom['bom_id'], $bomAt['details']['BOM版本'], 'Engineering inquiry selects the version effective on the requested date');
+$treeItems = [];
+foreach (['ROOT' => 'manufacture', 'ASSEMBLY' => 'manufacture', 'PACK' => 'manufacture', 'OLD' => 'purchase', 'NEXT' => 'purchase'] as $key => $sourcing) {
+    $treeItems[$key] = $planner->post('add-item', ['code' => 'TREE-' . $key, 'sourcing' => $sourcing] + $itemData,
+        $plannerCsrf)['body']['item_id'];
+}
+$treeVersions = [];
+foreach ([['ROOT', 'ASSEMBLY', $day, '2'], ['ASSEMBLY', 'PACK', $day, '3'],
+    ['PACK', 'OLD', $day, '1.25'], ['PACK', 'NEXT', $tomorrow, '1.75']] as [$parent, $child, $date, $quantity]) {
+    $posted = $planner->post('publish-bom', ['item' => $treeItems[$parent], 'effective_on' => $date, 'lines' => [
+        ['item' => $treeItems[$child], 'quantity' => $quantity, 'uom' => 'ea'],
+    ]], $plannerCsrf);
+    same(201, $posted['status'], 'The tree fixture revision is published normally');
+    $treeVersions[$parent . '-' . $child] = $posted['body']['bom_id'];
+}
+$treeEngineering = '/?page=engineering&id=' . $treeItems['ROOT'];
+$rootUrl = '/?page=bom&id=' . $treeVersions['ROOT-ASSEMBLY'];
+$dayTrees = [];
+foreach ([$day => ['OLD', '1.25 ea'], $tomorrow => ['NEXT', '1.75 ea']] as $date => [$leaf, $quantity]) {
+    $rootTree = $planner->get($rootUrl . '&on=' . $date)['body']['bom_tree'];
+    same([$treeVersions['ROOT-ASSEMBLY'], $day, $date], [$rootTree['revision_id'], $rootTree['effective_on'], $rootTree['on']],
+        'The selected root revision and its own effective date stay fixed for this expansion date');
+    $assemblyBranch = $rootTree['components'][0]['branch_url'];
+    $assembly = $planner->get($assemblyBranch)['body']['bom_tree'];
+    same($treeVersions['ASSEMBLY-PACK'], $assembly['revision_id'], 'The assembly branch uses the published component revision');
+    $pack = $planner->get($assembly['components'][0]['branch_url'])['body']['bom_tree'];
+    same([$treeVersions['PACK-' . $leaf], $date, 'TREE-' . $leaf, $quantity, null],
+        [$pack['revision_id'], $pack['on'], $pack['components'][0]['code'], $pack['components'][0]['quantity'], $pack['components'][0]['branch_url']],
+        'Deeper branches preserve the lookup date and choose the matching leaf and quantity');
+    $dayTrees[$date] = $assemblyBranch;
+}
+same(404, $other->get($dayTrees[$day])['status'], 'An unrelated ledger cannot read a BOM branch by URL');
+same(409, $planner->get($bomUrl . '&on=' . $tomorrow)['status'], 'A superseded root cannot be mixed with a later expansion date');
+if ($evidence = getenv('ERP_TEST_BOM_TREE_EVIDENCE')) {
+    $browser = proc_open(['python', '-B', __DIR__ . '/bom-tree-browser.py', $evidence], [0 => STDIN, 1 => STDOUT, 2 => STDERR],
+        $pipes, dirname(__DIR__), getenv() + ['ERP_BROWSER_EMAIL' => $setupEmail, 'ERP_BROWSER_PASSWORD' => $password,
+            'ERP_BROWSER_BOM_ENGINEERING' => $treeEngineering, 'ERP_BROWSER_BOM_ROOT' => (string) $treeVersions['ROOT-ASSEMBLY'],
+            'ERP_BROWSER_BOM_DATE' => $day, 'ERP_BROWSER_BOM_NEXT_DATE' => $tomorrow]);
+    same(true, is_resource($browser), 'Start BOM tree browser check');
+    same(0, proc_close($browser), 'BOM tree expands the requested historical material branches at both widths');
+}
 $route = $planner->post('publish-route', ['item' => $product, 'effective_on' => $day, 'steps' => [
     ['center' => $center, 'label' => 'Press fit', 'setup_minutes' => 2, 'run_seconds_per_unit' => 30],
 ]], $plannerCsrf)['body'];

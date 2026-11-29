@@ -146,6 +146,12 @@ use ManufacturingErp\WebView;
         <?php endforeach; ?>
     </section>
 <?php endif; ?>
+<?php if (isset($screen['bom_tree'])): ?>
+    <section class="panel bom-tree" aria-labelledby="bom-tree-title" data-bom-tree="<?= WebView::e(\ManufacturingErp\Value::json($screen['bom_tree'])) ?>" hidden>
+        <div class="section-title"><h2 id="bom-tree-title">BOM 物料树</h2></div>
+        <p>版本 #<?= WebView::e($screen['bom_tree']['revision_id']) ?> · 生效日 <?= WebView::e($screen['bom_tree']['effective_on']) ?> · 展开基准日 <?= WebView::e($screen['bom_tree']['on']) ?></p>
+    </section>
+<?php endif; ?>
 <?php if (!empty($screen['forms_beside_tables'])): ?><div class="related-editor"><?php endif; ?>
 <?php if (($screen['forms'] ?? []) !== []): ?>
     <section class="form-tray" aria-label="可用操作">

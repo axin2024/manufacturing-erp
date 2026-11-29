@@ -75,6 +75,13 @@ td a { font-weight: 620; }
 .receipt-details :is(th, td):nth-child(-n+3) { padding-inline: 10px; }
 .receipt-details td:nth-child(-n+3) { font-weight: 650; }
 .receipt-details th:nth-child(-n+3) { background: var(--mint); color: var(--deep); }
+.bom-tree > p { margin: 0 18px 12px; }
+.bom-tree-list { list-style: none; padding-inline-start: clamp(.4rem, 2vw, 1rem); margin: .35rem 0; }
+.bom-tree > .bom-tree-list { padding: 0 18px 12px; }
+.bom-tree-list > li { min-width: 0; padding: .45rem 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.bom-tree-list summary { cursor: pointer; }
+.bom-tree-list small { color: var(--muted); margin-inline-start: .4rem; }
+.bom-tree-list .bom-tree-list .bom-tree-list .bom-tree-list .bom-tree-list { padding-inline-start: 0; }
 td code { font: .82rem/1.5 ui-monospace, Consolas, monospace; }
 tbody tr:hover { background: #fafcf9; }
 .status { background: #edf2ef; color: #2d5146; display: inline-block; padding: 3px 8px; white-space: nowrap; border-radius: 4px; font-size: .84rem; }

@@ -132,14 +132,16 @@ final class ProductEngineering extends Service
 
     public function bom(int $product, string $day): ?array
     {
+        $bom = $this->activeBomHeader($product, $day);
+        return $bom === null ? null : $this->assembleBom($bom);
+    }
+
+    public function activeBomHeader(int $product, string $day): ?array
+    {
         Value::day($day);
         $this->organizationItem($product);
-        $bom = $this->db->row('SELECT id,item_id,effective_on FROM boms
+        return $this->db->row('SELECT id,item_id,effective_on FROM boms
             WHERE org_id=? AND item_id=? AND effective_on<=? ORDER BY effective_on DESC LIMIT 1', [$this->scope->org, $product, $day]);
-        if ($bom === null) {
-            return null;
-        }
-        return $this->assembleBom($bom);
     }
 
     public function bomRevision(int $id): array
