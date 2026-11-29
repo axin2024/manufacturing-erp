@@ -51,6 +51,29 @@ async function run() {
     assert.equal(await details.locator('div').filter({has: page.getByText('试排交期缺量', {exact: true})}).locator('dd').textContent(), '80');
     const scenario = page.url();
     if (env.ERP_TEST_NETWORK_EVIDENCE) await details.screenshot({path: join(env.ERP_TEST_NETWORK_EVIDENCE, 'plan-preview-desktop.png')});
+    if (env.ERP_TEST_NETWORK_EVIDENCE && env.ERP_TEST_VISUAL_MODULE) {
+      const {captureVisualStates} = require(env.ERP_TEST_VISUAL_MODULE);
+      await captureVisualStates(chromium, {
+        project: 'manufacturing-erp', executablePath: env.ERP_TEST_CHROME,
+        output: join(env.ERP_TEST_NETWORK_EVIDENCE, 'visual'), target: scenario,
+        content: '#plan-compare', control: '#plan-compare summary', storageState: await page.context().storageState(),
+        exercise: async current => {
+          await current.keyboard.press('Enter');
+          const digest = current.locator('#plan-compare code');
+          await digest.waitFor();
+          assert.equal((await digest.textContent()).trim(), env.ERP_NETWORK_BROWSER_FROZEN_DIGEST);
+        },
+      });
+    }
+    if (env.ERP_TEST_NETWORK_EVIDENCE && env.ERP_TEST_COLD_MODULE) {
+      const {measureColdLoads} = require(env.ERP_TEST_COLD_MODULE);
+      const target = new URL(scenario);
+      target.hash = '';
+      await measureColdLoads(browser, {
+        project: 'manufacturing-erp', target: target.href, selector: 'dl.record',
+        output: join(env.ERP_TEST_NETWORK_EVIDENCE, 'cold-load.json'), storageState: await page.context().storageState(),
+      });
+    }
 
     const transit = env.ERP_HTTP_URL + env.ERP_NETWORK_BROWSER_TRANSIT;
     await page.goto(transit);
