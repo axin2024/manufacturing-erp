@@ -45,6 +45,8 @@ final class Scheduling extends Service
                 $step = $this->db->row('SELECT p.*,w.state,w.starts_on,w.due_on FROM work_operations p JOIN work_orders w ON w.id=p.work_id
                     WHERE p.org_id=? AND p.id=?', [$org, $operation]);
                 Value::assert($step !== null, '工序不存在。', 404);
+                Value::assert($this->db->row("SELECT d.plan_id FROM finite_dispatch d JOIN finite_plans p ON p.id=d.plan_id AND p.state='published'
+                    WHERE d.org_id=? AND d.operation_id=?", [$org, $operation]) === null, '工序属于已发布派工，请生成后继方案。', 409);
                 $equipment = $this->db->row('SELECT center_id,code FROM machines WHERE org_id=? AND id=?', [$org, $machine]);
                 Value::assert($equipment !== null && (int) $equipment['center_id'] === (int) $step['center_id'], '机台不在工序指定的工作中心。', 409);
                 Value::assert(in_array($step['state'], ['approved', 'released'], true), '请在工单审核后、开工前排程。', 409);

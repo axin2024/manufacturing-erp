@@ -173,3 +173,13 @@ tr:target { background: #e7eff9; }
     .metric-grid { grid-template-columns: 1fr 1fr; }
     .summary-grid { grid-template-columns: 1fr 1fr; }
 }
+.finite-chart .table-scroll { overflow-x: auto; }
+.finite-chart table { table-layout: fixed; min-width: 860px; }
+.finite-chart .finite-machine { width: 7.5rem; }
+.finite-chart td, .finite-chart th { padding: .35rem .5rem; }
+.finite-chart .finite-bar { background: #d0ece8; color: #173d38; }
+.finite-chart .finite-bar span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.finite-chart .finite-bar span[draggable] { cursor: grab; }
+.finite-chart .finite-locked { background: #e0e6ee; color: #243448; }
+.finite-chart .finite-targets td { border-inline-start: 1px dashed #aebdcf; background: #f3f6fa; }
+.finite-chart .finite-targets td:hover { background: #d0ece8; }

@@ -9,19 +9,30 @@ use DateTimeZone;
 
 final class OperationExecution extends Service
 {
-    public function report(string $key, int $operation, string $start, string $end, int $laborRate, int $overheadRate): array
+    public function report(string $key, int $operation, string $start, string $end, int $laborRate, int $overheadRate,
+        ?int $dispatchPlan = null, ?int $activeSeconds = null): array
     {
         Value::assert(Value::timestamp($start) < Value::timestamp($end), '实际结束时间须晚于开始时间。');
         Value::unitPrice($laborRate);
         Value::unitPrice($overheadRate);
         $utc = new DateTimeZone('UTC');
-        $seconds = (new DateTimeImmutable($end, $utc))->getTimestamp() - (new DateTimeImmutable($start, $utc))->getTimestamp();
-        Value::assert($seconds <= 86_400, '一次工序实绩不得超过 24 小时。');
+        $wallSeconds = (new DateTimeImmutable($end, $utc))->getTimestamp() - (new DateTimeImmutable($start, $utc))->getTimestamp();
+        $seconds = $activeSeconds ?? $wallSeconds;
+        Value::assert($seconds > 0 && $seconds <= min($wallSeconds, 86_400), '一次工序的有效加工时间须在 24 小时内。');
+        $payload = [$operation, $start, $end, $laborRate, $overheadRate];
+        if ($dispatchPlan !== null) {
+            $payload[] = $dispatchPlan;
+            $payload[] = $seconds;
+        }
         return $this->mutate(fn(int $org): array => $this->replay('work.operation_actual', $key,
-            [$operation, $start, $end, $laborRate, $overheadRate],
-            function () use ($org, $operation, $start, $end, $seconds, $laborRate, $overheadRate): array {
+            $payload,
+            function () use ($org, $operation, $start, $end, $seconds, $laborRate, $overheadRate, $dispatchPlan): array {
                 $step = $this->db->row('SELECT * FROM work_operations WHERE org_id=? AND id=?', [$org, $operation]);
                 Value::assert($step !== null, '工序不存在。', 404);
+                $dispatch = $this->db->row("SELECT d.plan_id,d.state FROM finite_dispatch d JOIN finite_plans p ON p.id=d.plan_id AND p.state='published'
+                    WHERE d.org_id=? AND d.operation_id=?", [$org, $operation]);
+                Value::assert($dispatch === null ? $dispatchPlan === null : ((int) $dispatch['plan_id'] === $dispatchPlan && $dispatch['state'] === 'running'),
+                    '此工序须通过当前发布的派工报工。', 409);
                 $ledger = new WorkOrderLedger($this->db, $this->scope);
                 $work = $ledger->order((int) $step['work_id']);
                 Value::assert(in_array($work['state'], ['released', 'active'], true) && $work['kind'] !== 'subcontract',

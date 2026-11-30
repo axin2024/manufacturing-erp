@@ -161,6 +161,7 @@ use ManufacturingErp\WebView;
         <p>版本 #<?= WebView::e($screen['bom_tree']['revision_id']) ?> · 生效日 <?= WebView::e($screen['bom_tree']['effective_on']) ?> · 展开基准日 <?= WebView::e($screen['bom_tree']['on']) ?></p>
     </section>
 <?php endif; ?>
+<?php if (isset($screen['finite_chart'])): require __DIR__ . '/finite-chart.php'; endif; ?>
 <?php if (!empty($screen['forms_beside_tables'])): ?><div class="related-editor"><?php endif; ?>
 <?php if (($screen['forms'] ?? []) !== []): ?>
     <?php

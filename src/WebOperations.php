@@ -64,6 +64,8 @@ final class WebOperations extends Service
                 => (new GroupPlanActions($this->db,$this->scope))->execute($action,$input),
             'grant-warehouse-site','dispatch-transfer','receive-transfer','return-transfer-excess','record-transfer-loss','clear-transfer'
                 => (new TransitActions($this->db,$this->scope))->execute($action,$input),
+            'publish-finite-calendar', 'save-finite-promise', 'preview-finite-plan', 'move-finite-slot', 'decide-finite-plan', 'act-finite-dispatch'
+                => (new FiniteActions($this->db, $this->scope))->execute($action, $input),
             'freeze-sale' => $this->freezeSale($input),
             'calculate-plan' => $this->calculatePlan($input),
             'approve-plan' => $this->approvePlan($input),

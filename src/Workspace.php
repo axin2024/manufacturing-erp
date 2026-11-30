@@ -27,6 +27,8 @@ final class Workspace extends WorkspaceScreen
         'master' => ['主数据', '▤', []],
         'engineering' => ['BOM 与工艺', '◇', ['planner','production']],
         'capacity' => ['产能日历', '◷', ['planner','production']],
+        'finite-schedule' => ['有限产能排程', '≡', ['planner','production']],
+        'finite-dispatch' => ['车间派工', '✓', ['production']],
         'organizations' => ['组织与审计', '▦', ['admin']],
     ];
 
@@ -53,6 +55,7 @@ final class Workspace extends WorkspaceScreen
             'forecasts' => (new NetworkWorkspace($this->db, $this->scope))->forecasts($id, $before),
             'scenarios' => (new GroupPlanWorkspace($this->db, $this->scope))->screen($id, $before, $parameters),
             'plant-inbox' => (new GroupPlanWorkspace($this->db, $this->scope))->inbox(),
+            'finite-schedule', 'finite-dispatch' => (new FiniteWorkspace($this->db, $this->scope))->screen($page, $id, $parameters),
             'transit' => (new TransitWorkspace($this->db,$this->scope))->screen($id,$before),
             'eliminations' => (new TransitWorkspace($this->db,$this->scope))->finance($id,$parameters),
             'sales' => (new SalesWorkspace($this->db, $this->scope))->screen($id, $before, WebInput::optionalId($parameters, 'demand')),

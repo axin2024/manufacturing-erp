@@ -1,5 +1,32 @@
 'use strict';
 
+const finiteChart = document.querySelector('[data-finite-chart]');
+const finiteMove = document.querySelector('form[action="/?action=move-finite-slot"]');
+if (finiteChart && finiteMove) {
+    finiteChart.addEventListener('dragstart', event => {
+        const operation = event.target.closest('[data-operation]');
+        if (operation && event.dataTransfer) {
+            event.dataTransfer.setData('application/x-finite-operation', operation.dataset.operation);
+            event.dataTransfer.effectAllowed = 'move';
+        }
+    });
+    finiteChart.addEventListener('dragover', event => {
+        if (event.target.closest('[data-machine][data-at]') && event.dataTransfer?.types.includes('application/x-finite-operation')) {
+            event.preventDefault();
+        }
+    });
+    finiteChart.addEventListener('drop', event => {
+        const target = event.target.closest('[data-machine][data-at]');
+        const operation = event.dataTransfer?.getData('application/x-finite-operation');
+        if (!target || !operation) return;
+        event.preventDefault();
+        finiteMove.elements.namedItem('operation').value = operation;
+        finiteMove.elements.namedItem('machine').value = target.dataset.machine;
+        finiteMove.elements.namedItem('starts_at').value = target.dataset.at;
+        finiteMove.requestSubmit();
+    });
+}
+
 function renderBomComponents(components, on) {
     const list = document.createElement('ul');
     list.className = 'bom-tree-list';
