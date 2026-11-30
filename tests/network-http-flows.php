@@ -7,6 +7,8 @@ use ManufacturingErp\DemoScenario;
 use ManufacturingErp\Identity;
 use ManufacturingErp\Inventory;
 use ManufacturingErp\MasterData;
+use ManufacturingErp\ProductEngineering;
+use ManufacturingErp\WeeklyForecast;
 
 function checkNetworkWorkbench(string $base, Database $db): void
 {
@@ -189,12 +191,56 @@ function checkNetworkWorkbench(string $base, Database $db): void
     same(200,$client->post('grant-warehouse-site',['site'=>$destinationSite,'user'=>$warehouseUser,'enabled'=>0],$csrf)['status'],'Revoke selected site');
     same(404,$warehouse->get($transferUrl)['status'],'Revoked site stays unavailable even with a grant at the other end of the same transfer');
 
+    $costScope = $identity->scope($adminId, $fixture['trade_org_id']);
+    $costMaster = new MasterData($db, $costScope);
+    $costNetwork = new ManufacturingErp\FactoryNetwork($db, $costScope);
+    $costSite = $costNetwork->createSite('cost-comparison', 'COST', 'Cost comparison')['site_id'];
+    $sourceNetwork = new ManufacturingErp\FactoryNetwork($db, $scope);
+    $sourceNetwork->saveLane('cost-comparison', $sourceSite, $costSite, 2, 0);
+    $engineering = new ProductEngineering($db, $costScope);
+    $component = $costMaster->addItem('NET-COMPONENT', 'Comparison component', 'ea', 'purchase', 100, 1);
+    $center = $engineering->addCenter($costMaster->createDepartment('NET-MFG', 'Assembly'), 'NET-ASM', 'Assembly');
+    $cases = [];
+    foreach ([['NET-MAKE','manufacture','自产',310,'3.10','0.60'], ['NET-SUB','subcontract','委外',405,'4.05','1.55']]
+        as [$code,$sourcing,$label,$cost,$formatted,$difference]) {
+        $material = $master->addItem($code, $code, 'ea', 'purchase', 250, 1);
+        $costMaster->addItem($code, $code, 'ea', $sourcing, $cost, 3);
+        $sourceNetwork->mapItem($sourceSite, $material);
+        $costNetwork->mapItem($costSite, $material);
+        $engineering->publishBom($material, '2027-01-01', [['item'=>$component,'uom'=>'ea','quantity'=>1000]]);
+        if ($sourcing === 'manufacture') {
+            $engineering->publishRoute($material, '2027-01-01',
+                [['center'=>$center,'label'=>'Assembly','setup_minutes'=>1,'run_seconds_per_unit'=>6]]);
+        }
+        (new Inventory($db, $scope))->openingBalance($code, $material, $publishDock, $code, 'ea', 20000, 250, '2027-01-04');
+        $cases[$material] = ['code'=>$code,'method'=>$label,'unit'=>$formatted.' CNY','difference'=>$difference.' CNY'];
+    }
+    (new WeeklyForecast($db, $costScope))->import('cost-scenarios', 'COST-COMP',
+        "site,item,week_start,quantity\nCOST,NET-MAKE,2027-01-04,20\nCOST,NET-SUB,2027-01-04,20");
+    $costScenario = $client->post('freeze-network-plan',
+        ['request_key'=>'cost-scenarios','sites'=>[$sourceSite,$costSite],'start'=>'2027-01-04','end'=>'2027-01-10'],$csrf)['body'];
+    $costLines = $client->get($costScenario['url'])['body']['tables'][1]['rows'];
+    same(2, count($costLines), 'Frozen cost scenario contains both material shortages');
+    foreach ($costLines as $line) {
+        $comparisonUrl = $costScenario['url'].'&preview_line='.$line['id'];
+        $comparison = $client->get($comparisonUrl)['body']['plan_comparison'];
+        $case = &$cases[$line['item_id']];
+        $case['url'] = $comparisonUrl.'#plan-compare';
+        $choice = $comparison['methods'][$case['method']][0];
+        same([$case['code'], $costScenario['digest'], 'ea'], [$comparison['material'], $comparison['digest'], $comparison['uom']],
+            'Comparison stays on the frozen material and unit');
+        same([$case['unit'], $case['difference'], '2027-01-07', null],
+            [$choice['cost'].' CNY', $choice['cost_change'].' CNY', $choice['arrival'], $choice['reason']],
+            'Enabled sourcing option retains date, cost and delta from the selected transfer');
+        unset($case);
+    }
     if ($browserScript = getenv('ERP_TEST_NETWORK_BROWSER')) {
         $environment = getenv() + ['ERP_NETWORK_BROWSER_EMAIL' => $email, 'ERP_NETWORK_BROWSER_PASSWORD' => $password,
             'ERP_NETWORK_BROWSER_SCENARIO' => $capScenario['url'], 'ERP_NETWORK_BROWSER_TRANSIT' => $transferUrl,
             'ERP_NETWORK_BROWSER_OTHER_ORG' => (string) $fixture['trade_org_id'], 'ERP_NETWORK_BROWSER_CAP_LINE' => (string) $capLine,
             'ERP_NETWORK_BROWSER_FROZEN_DIGEST' => $capScenario['digest'], 'ERP_NETWORK_BROWSER_PACK' => (string) $destinationSite,
-            'ERP_NETWORK_BROWSER_FINISH' => (string) $finishing];
+            'ERP_NETWORK_BROWSER_FINISH' => (string) $finishing,
+            'ERP_NETWORK_BROWSER_COST_CASES' => json_encode(array_values($cases), JSON_THROW_ON_ERROR)];
         $browser = proc_open(['node', $browserScript], [0 => STDIN, 1 => STDOUT, 2 => STDERR], $pipes, dirname(__DIR__), $environment);
         same(true, is_resource($browser), 'Start isolated factory network browser');
         same(0, proc_close($browser), 'Factory network browser verifies plan and partial receipt');

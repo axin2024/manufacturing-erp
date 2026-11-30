@@ -59,6 +59,28 @@ async function checkPlantSignoff(page) {
   console.log(JSON.stringify(receipts));
 }
 
+async function checkSourcingCosts(page) {
+  const cases = JSON.parse(env.ERP_NETWORK_BROWSER_COST_CASES);
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({width, height: 900});
+    for (const fixture of cases) {
+      assert.equal((await page.goto(env.ERP_HTTP_URL + fixture.url)).status(), 200);
+      const comparison = page.locator('#plan-compare');
+      await comparison.getByText(new RegExp(fixture.code)).waitFor();
+      const option = comparison.getByRole('heading', {name: fixture.method, exact: true}).locator('..');
+      for (const [label, expected] of [['参考单价', fixture.unit], ['较选中建议单价差', fixture.difference], ['预计可用日', '2027-01-07']]) {
+        const field = option.locator('dt').filter({hasText: new RegExp('^' + label + '$')});
+        assert.equal(await field.locator('xpath=following-sibling::dd').textContent(), expected);
+      }
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      if (env.ERP_TEST_NETWORK_EVIDENCE) {
+        await comparison.screenshot({path: join(env.ERP_TEST_NETWORK_EVIDENCE, `sourcing-${fixture.code}-${width}.png`)});
+      }
+    }
+  }
+  return cases.map(({code, method, unit, difference}) => ({code, method, unit, difference}));
+}
+
 async function run() {
   const browser = await chromium.launch({executablePath: env.ERP_TEST_CHROME, headless: true});
   try {
@@ -71,6 +93,8 @@ async function run() {
       assert.deepEqual(failures, []);
       return;
     }
+    const sourcingCosts = await checkSourcingCosts(page);
+    await page.setViewportSize({width: 1440, height: 900});
     await page.goto(env.ERP_HTTP_URL + env.ERP_NETWORK_BROWSER_SCENARIO);
     await page.getByRole('heading', {name: '交期与成本比较', exact: true}).waitFor();
     await page.getByRole('heading', {name: '按工厂与周查看缺口', exact: true}).waitFor();
@@ -184,7 +208,7 @@ async function run() {
     assert.equal((await page.goto(transit)).status(), 404);
     assert.equal(await page.getByText('NET-CAPS', {exact: true}).count(), 0);
     assert.deepEqual(failures, []);
-    const result = {chromium: browser.version(), dispatched: 80, received: 78, outstanding: 2,
+    const result = {chromium: browser.version(), dispatched: 80, received: 78, outstanding: 2, sourcingCosts,
       batch: 'NET-CAPS', widths: [1440, 768, 390, 320], checks: ['same-ledger-factory-switch', 'organization-switch', 'former-links-404',
         'plan-date-preview', 'transfer-plan-origin', 'frozen-demand-three-paths']};
     console.log(JSON.stringify(result));
