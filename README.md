@@ -6,6 +6,8 @@
 
 PHP 8.2+ · MySQL 8.4 · Apache-2.0
 
+在「质量检验」按物料和供应商发布抽检方案。收货时固定使用的版本，实测超限可转入隔离，返工复检后再放行。「质量召回」从缺陷批查询关联工单、冻结可用量，并把每条已发货明细交给客服跟进。财务可按凭证核对返工、报废、退运和追回金额。[V5 质量与召回验收](docs/validation/quality-v5.md)
+
 ## 快速开始
 
 使用 Docker Compose v2，从空库安装。复制 `.env.example` 为 `.env`，填写两个不同的数据库密码 `ERP_DB_PASSWORD` 和 `ERP_MYSQL_ROOT_PASSWORD`。

@@ -15,6 +15,9 @@ final class ProcurementActions extends Service
             'receive-purchase' => $this->receive($key, $input),
             'create-rfq', 'record-quote', 'award-rfq' => $this->source($action, $key, $input),
             'decide-inspection' => $this->decide($key, $input),
+            'publish-inspection-plan' => $this->publishPlan($key, $input),
+            'dispose-quarantine' => $this->dispose($key, $input),
+            'authorize-quality-officer' => $this->authorizeOfficer($input),
         };
     }
 
@@ -83,10 +86,39 @@ final class ProcurementActions extends Service
     private function decide(string $key, array $input): array
     {
         $id = WebInput::id($input, 'id');
+        $measurements = $input['measurements'] ?? [];
+        Value::assert(is_array($measurements), '实测值格式无效。');
         $result = (new Inspection($this->db, $this->scope))->decide($key, $id, WebInput::id($input, 'version'),
             WebInput::quantity($input, 'accepted'), WebInput::quantity($input, 'rejected'),
             WebInput::quantity($input + ['rework' => '0'], 'rework'),
-            WebInput::stringParameter($input, 'measured_on'), WebInput::stringParameter($input, 'reason'));
+            WebInput::stringParameter($input, 'measured_on'), WebInput::stringParameter($input, 'reason'), $measurements,
+            WebInput::quantity($input + ['quarantine' => '0'], 'quarantine'));
         return ['target' => WebView::url('quality', $id), 'message' => '检验判定已过账。', 'result' => $result, 'status' => 201];
+    }
+
+    private function publishPlan(string $key, array $input): array
+    {
+        $result = (new IncomingQuality($this->db, $this->scope))->publish($key, WebInput::id($input, 'item'),
+            WebInput::id($input, 'supplier'), WebInput::stringParameter($input, 'revision'), WebInput::stringParameter($input, 'effective_on'),
+            WebInput::lines($input, 'checks', static fn(array $check): array => $check, 32));
+        return ['target' => WebView::url('quality'), 'message' => '已发布来料检验方案 ' . $result['revision'], 'result' => $result, 'status' => 201];
+    }
+
+    private function dispose(string $key, array $input): array
+    {
+        $id = WebInput::id($input, 'id');
+        $samples = $input['measurements'] ?? [];
+        Value::assert(is_array($samples), '复检实测值格式无效。');
+        $result = (new QualityDisposition($this->db, $this->scope))->apply($key, $id, WebInput::stringParameter($input, 'method'),
+            WebInput::quantity($input, 'quantity'), WebInput::stringParameter($input, 'posted_on'), WebInput::stringParameter($input, 'reason'), $samples);
+        return ['target' => WebView::url('quality', $id), 'message' => '处置记录已过账。', 'result' => $result, 'status' => 201];
+    }
+
+    private function authorizeOfficer(array $input): array
+    {
+        $mode = WebInput::stringParameter($input, 'mode');
+        Value::assert(in_array($mode, ['allow','revoke'], true), '请选择授权操作。');
+        (new QualityDisposition($this->db, $this->scope))->authorize(WebInput::id($input, 'site'), WebInput::id($input, 'user'), $mode === 'allow');
+        return ['target' => WebView::url('quality'), 'message' => '工厂处置权限已更新。', 'result' => []];
     }
 }

@@ -27,7 +27,7 @@ final class Inventory extends Service
     public function move(string $key, int $lot, int $from, int $to, string $quality, int $quantity, string $date): array
     {
         Value::assert($from !== $to, '请指定不同的调出和调入库位。');
-        Value::assert(!in_array($quality, ['pending', 'rework'], true), '待检及返工批次须留在工单处理指定库位。', 409);
+        Value::assert(!in_array($quality, ['pending', 'rework', 'quarantine','recall'], true), '待检、返工、召回及隔离批次须留在指定库位。', 409);
         Value::quantity($quantity);
         Value::day($date);
         return $this->mutate(fn(): array => $this->replay('stock.transfer', $key, [$lot, $from, $to, $quality, $quantity, $date],
@@ -47,6 +47,8 @@ final class Inventory extends Service
             COALESCE(SUM(IF(b.quality='available',b.qty_milli,0)),0) AS available_milli,
             COALESCE(SUM(IF(b.quality='pending',b.qty_milli,0)),0) AS pending_milli,
             COALESCE(SUM(IF(b.quality='rejected',b.qty_milli,0)),0) AS rejected_milli,
+            COALESCE(SUM(IF(b.quality='quarantine',b.qty_milli,0)),0) AS quarantine_milli,
+            COALESCE(SUM(IF(b.quality='recall',b.qty_milli,0)),0) AS recall_milli,
             COALESCE(SUM(IF(b.quality='rework',b.qty_milli,0)),0) AS rework_milli
             FROM stock_lots l JOIN items i ON i.id=l.item_id LEFT JOIN stock_balances b ON b.lot_id=l.id
             WHERE l.org_id=? AND l.id<? GROUP BY l.id,i.code,i.name,i.base_uom ORDER BY l.id DESC LIMIT 51",

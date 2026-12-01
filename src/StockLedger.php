@@ -9,7 +9,7 @@ namespace ManufacturingErp;
  */
 final class StockLedger extends Service
 {
-    public const STATES = ['available', 'pending', 'rejected', 'rework'];
+    public const STATES = ['available', 'pending', 'rejected', 'rework', 'quarantine', 'recall'];
 
     public function lot(int $id): array
     {
@@ -49,6 +49,10 @@ final class StockLedger extends Service
         Value::quantity(abs($delta));
         $org = $this->scope->org;
         $period = $this->openPeriod($day);
+        if ($state === 'available' && $event !== 'recall_freeze') {
+            Value::assert($this->db->row('SELECT recall_id FROM recalled_lots WHERE org_id=? AND lot_id=?', [$org,$lot]) === null,
+                '该批次已召回，无法放行或领用。', 409);
+        }
         $record = $this->lot($lot);
         Value::assert($day >= $record['received_on'], '过账日期不能早于批次入库日期。', 409);
         $this->location($location);

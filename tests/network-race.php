@@ -5,13 +5,13 @@ declare(strict_types=1);
 use ManufacturingErp\{Database,GroupPublication,Identity,Value};
 
 /** Two connected workers wait for the parent to release them onto the same business operation. */
-function publishConcurrently(array $first,array $second): array
+function publishConcurrently(array $first,array $second, string $worker = __FILE__): array
 {
     $command = [PHP_BINARY];
     if (PHP_OS_FAMILY==='Windows') {
         array_push($command,'-d','extension=pdo_mysql');
     }
-    $command[] = __FILE__;
+    $command[] = $worker;
     $children = [];
     try {
         foreach ([$first,$second] as $request) {

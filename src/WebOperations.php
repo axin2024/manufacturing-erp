@@ -45,6 +45,14 @@ final class WebOperations extends Service
         'vendor.complete' => ['warehouse','production'],
         'vendor.match_fee' => ['finance'],
         'quality.decide' => ['quality'],
+        'delivery.signed' => ['sales','warehouse'],
+        'recall.open' => ['quality'],
+        'recall.ack' => ['sales'],
+        'recall.cost' => ['quality','finance'],
+        'recall.assign' => ['quality'],
+        'recall.close' => ['quality'],
+        'incoming.plan' => ['quality'],
+        'quality.disposition' => ['quality'],
         'shipping.dispatch' => ['warehouse'],
         'shipping.reserve' => ['warehouse','sales'],
         'shipping.release' => ['warehouse','sales'],
@@ -57,6 +65,8 @@ final class WebOperations extends Service
     public function execute(string $action, array $input): array
     {
         return match ($action) {
+            'sign-delivery','open-recall','ack-recall','cost-recall','assign-recall','close-recall'
+                => (new RecallActions($this->db,$this->scope))->execute($action,$input),
             'change-network-pilot','qualify-transfer-item','create-network-site', 'map-site-item', 'set-site-calendar', 'save-network-lane',
             'import-weekly-forecast', 'assign-demand-site', 'backfill-site-ownership', 'assign-site-ownership', 'freeze-network-plan'
                 => (new NetworkActions($this->db, $this->scope))->execute($action, $input),
@@ -76,7 +86,7 @@ final class WebOperations extends Service
             'retry-job-selection' => $this->retryJobSelection($input),
             'cancel-job' => $this->cancelJob($input),
             'create-purchase', 'issue-purchase', 'stop-purchase', 'receive-purchase',
-            'create-rfq', 'record-quote', 'award-rfq', 'decide-inspection'
+            'create-rfq', 'record-quote', 'award-rfq', 'decide-inspection', 'publish-inspection-plan', 'dispose-quarantine', 'authorize-quality-officer'
                 => (new ProcurementActions($this->db, $this->scope))->execute($action, $input),
             'post-purchase-bill', 'settle-open-item', 'post-adjustment', 'close-period', 'transfer-between-organizations'
                 => (new FinanceActions($this->db, $this->scope))->execute($action, $input),

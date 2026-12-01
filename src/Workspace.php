@@ -21,6 +21,7 @@ final class Workspace extends WorkspaceScreen
         'inventory' => ['批次库存', '□', ['warehouse','planner','buyer','production','quality','finance']],
         'work' => ['制造与委外', '⚙', ['planner','production','warehouse','quality','finance','buyer']],
         'quality' => ['质量检验', '✓', ['quality','warehouse','production','buyer','finance']],
+        'recalls' => ['质量召回', '↺', ['quality','warehouse','production','sales','finance']],
         'shipments' => ['出库交付', '↗', ['sales','warehouse','finance','quality']],
         'finance' => ['财务与月结', '¥', ['finance']],
         'jobs' => ['批量任务', '≡', ['planner','warehouse']],
@@ -50,6 +51,7 @@ final class Workspace extends WorkspaceScreen
         $before = isset($parameters['before']) ? WebInput::integer($parameters['before'], '分页游标') : PHP_INT_MAX;
         $screen = match ($page) {
             'home' => $this->home($parameters),
+            'recalls' => (new RecallWorkspace($this->db, $this->scope))->screen($id,$before),
             'network' => (new NetworkWorkspace($this->db, $this->scope))->sites($parameters),
             'network-ownership' => (new NetworkWorkspace($this->db, $this->scope))->ownership(),
             'forecasts' => (new NetworkWorkspace($this->db, $this->scope))->forecasts($id, $before),

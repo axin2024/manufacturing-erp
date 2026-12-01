@@ -39,6 +39,8 @@ final class WorkOutputLedger extends Service
 
     public function link(int $input, int $output, string $kind, int $source, int $quantity): void
     {
+        Value::assert($this->db->row('SELECT recall_id FROM recalled_lots WHERE org_id=? AND lot_id=?', [$this->scope->org,$input]) === null,
+            '该投入批已召回，不能用于新的完工报工。', 409);
         $this->db->run('INSERT INTO lot_genealogy (org_id,input_lot_id,output_lot_id,source_kind,source_id,qty_milli) VALUES (?,?,?,?,?,?)',
             [$this->scope->org, $input, $output, $kind, $source, $quantity]);
     }

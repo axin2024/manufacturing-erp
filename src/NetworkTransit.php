@@ -128,6 +128,10 @@ final class NetworkTransit extends Service
                 }
                 $this->openPeriod($date);
                 $accepted = min($expected,$counted);
+                if ($accepted > 0) {
+                    Value::assert($this->db->row('SELECT recall_id FROM recalled_lots WHERE org_id=? AND lot_id=?',
+                        [$ship['org_id'],$ship['lot_id']]) === null, '原发运批次已召回，请联系发货工厂处置。', 409);
+                }
                 $settled = $ship['received_milli']+$ship['lost_milli'];
                 $amount = Value::allocation($ship['transfer_minor'],$settled+$accepted,$ship['qty_milli'])
                     - Value::allocation($ship['transfer_minor'],$settled,$ship['qty_milli']);

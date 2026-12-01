@@ -93,8 +93,9 @@ final class Shipping extends Service
         $row = $this->db->row('SELECT s.*,p.code AS customer_code,p.name AS customer FROM shipments s JOIN parties p ON p.id=s.customer_id
             WHERE s.org_id=? AND s.id=?', [$org, $id]);
         Value::assert($row !== null, '交货单不存在。', 404);
-        $row['lines'] = $this->db->rows('SELECT s.*,l.lot_code,i.code AS item_code,o.number AS order_number
+        $row['lines'] = $this->db->rows('SELECT s.*,l.lot_code,i.code AS item_code,o.number AS order_number,v.signed_on,v.proof
             FROM shipment_lines s JOIN stock_lots l ON l.id=s.lot_id JOIN items i ON i.id=l.item_id
+            LEFT JOIN delivery_signatures v ON v.org_id=s.org_id AND v.line_id=s.id
             JOIN sales_demands d ON d.id=s.demand_id JOIN sales_lines a ON a.id=d.line_id JOIN sales_orders o ON o.id=a.order_id
             WHERE s.org_id=? AND s.shipment_id=? ORDER BY s.id', [$org, $id]);
         return $row;
@@ -113,6 +114,10 @@ final class Shipping extends Service
         $org = $this->scope->org;
         $hold = $this->reservation($reservation);
         $demand = $this->demand((int) $hold['demand_id']);
+        $recall = $this->db->row('SELECT recall_id FROM recalled_lots WHERE org_id=? AND lot_id=?', [$org,$hold['lot_id']]);
+        if ($recall !== null) {
+            throw new BusinessError('该批次已被召回单 #' . $recall['recall_id'] . ' 冻结。', 409);
+        }
         Value::assert((int) $demand['customer_id'] === $customer && $demand['state'] === 'released'
             && $quantity <= (int) $hold['remaining_milli'], '交货须属于本客户，且数量在已分配的未发余额内。', 409);
         $before = (int) $demand['dispatched_milli'];

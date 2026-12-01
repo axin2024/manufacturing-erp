@@ -197,6 +197,9 @@ same($shipment['shipment_id'],$operator->ship('retry-send',$orderId,'DN1',$valve
 rejects(404,fn()=>$operator->receive('foreign-receipt',$orderId,$shipment['shipment_id'],'RC-1',$inDock,80000,78000,'2027-01-06','Two missing'),'Source cannot receive as target plant');
 $shipmentId = $shipment['shipment_id'];
 $in = $inbound->receive('accept',$orderId,$shipmentId,'RC-1',$inDock,80000,78000,'2027-01-06','Two valves missing at unloading');
+$route = (new ManufacturingErp\Genealogy($db,$destinationScope))->trace((int) $in['destination_lot_id'],'upstream');
+same(['RC-1'],array_column($route['transfers'],'receipt_ref'),'ERP5-03 cross-factory receipt proof');
+same([78000],array_column($route['transfers'],'accepted_milli'),'ERP5-03 supplier-side shipment links actual received quantity');
 same(78000,$in['accepted_milli'],'Only the 78 counted units enter stock');
 same(78000,$in['amount_minor'],'Destination records 780 in payable');
 same($in['receipt_id'],$inbound->receive('new-key',$orderId,$shipmentId,'RC-1',$inDock,80000,78000,'2027-01-06','Two valves missing at unloading')['receipt_id'],'Business reference replay cannot double inventory');

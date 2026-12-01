@@ -159,7 +159,7 @@ final class OperationsWorkspace extends WorkspaceScreen
         unset($row);
         $lineTable = $this->table('收货与检验', ['location_code' => '收货库位', 'lot_code' => '批次', 'received_quantity' => '实收数量',
             'code' => '物料', 'id' => '收货行号', 'lot_id' => '库存记录', 'accepted_milli' => '放行', 'rejected_milli' => '拒收',
-            'pending_milli' => '待检', 'amount_minor' => '实收金额', 'inspection_id' => '检验单'], $rows);
+            'quarantine_milli' => '隔离', 'pending_milli' => '待检', 'amount_minor' => '实收金额', 'inspection_id' => '检验单'], $rows);
         return ['title' => $receipt['number'], 'links' => $links,
             'details' => ['采购单号' => $receipt['purchase_number'], '收货日期' => $receipt['received_on']],
             'tables' => [$lineTable + ['class' => 'receipt-details']]];
@@ -180,7 +180,8 @@ final class OperationsWorkspace extends WorkspaceScreen
             ])] : [];
             return ['title' => '批次库存', 'forms' => $forms, 'tables' => [
                 $this->listTable('库存批次', ['lot_code' => '批号', 'id' => '批次记录编号', 'code' => '物料', 'name' => '名称', 'base_uom' => '单位',
-                    'available_milli' => '可用', 'pending_milli' => '待检', 'rework_milli' => '返工', 'rejected_milli' => '拒收',
+                    'available_milli' => '可用', 'pending_milli' => '待检', 'quarantine_milli' => '隔离', 'recall_milli' => '召回冻结',
+                    'rework_milli' => '返工', 'rejected_milli' => '拒收',
                     'received_on' => '入库日期'], $inventory->lots($before), 'inventory', 'lot_code'),
             ]];
         }
@@ -231,6 +232,7 @@ final class OperationsWorkspace extends WorkspaceScreen
         $lots = $this->scopeLinks($trace['lots'], 'id', 'inventory');
         $links = $this->scopeLinks($trace['links'], 'input_lot_id', 'inventory');
         $links = $this->scopeLinks($links, 'output_lot_id', 'inventory');
+        $links = $this->scopeLinks($links, 'work_id', 'work');
         $shipments = $this->scope->can('sales', 'warehouse', 'finance', 'quality')
             ? $this->scopeLinks($trace['shipments'], 'shipment_id', 'shipments') : $trace['shipments'];
         return ['title' => $trace['lot']['lot_code'] . ($direction === 'upstream' ? ' · 上游投入' : ' · 下游去向'),
@@ -239,7 +241,10 @@ final class OperationsWorkspace extends WorkspaceScreen
                 $this->table('相关批次', ['id' => '批次记录', 'lot_code' => '批号', 'code' => '物料', 'received_on' => '入库日',
                     'origin_kind' => '来源'], $lots),
                 $this->table('投入与产出', ['input_lot_id' => '投入记录', 'input_lot' => '投入批号', 'output_lot_id' => '产出记录',
-                    'output_lot' => '产出批号', 'source_kind' => '业务来源', 'source_id' => '来源编号', 'qty_milli' => '数量'], $links),
+                    'output_lot' => '产出批号', 'source_kind' => '业务来源', 'source_id' => '来源编号', 'work_id' => '工单记录',
+                    'work_number' => '生产工单', 'transfer_id' => '跨厂调拨单', 'qty_milli' => '投入数量', 'base_uom' => '投入单位'], $links),
+                ...($trace['transfers'] === [] ? [] : [$this->table('跨厂实际收货', ['transfer_id'=>'调拨号','source_site'=>'发厂',
+                    'destination_site'=>'收厂','shipment_ref'=>'发运号','receipt_ref'=>'收货号','accepted_milli'=>'实收','base_uom'=>'单位'], $trace['transfers'])]),
                 ...($direction === 'downstream' ? [$this->table('受影响交货', ['shipment_id' => '交货记录', 'number' => '交货单号',
                     'customer' => '客户', 'lot_id' => '批次记录', 'qty_milli' => '数量', 'dispatched_on' => '发货日'], $shipments)] : []),
             ]];
@@ -384,7 +389,33 @@ final class OperationsWorkspace extends WorkspaceScreen
     {
         $quality = new Inspection($this->db, $this->scope);
         if ($id === null) {
-            return ['title' => '质量检验', 'tables' => [
+            $forms = [];
+            if ($this->scope->can('quality')) {
+                $forms[] = $this->requestForm('发布来料检验方案', 'publish-inspection-plan', [
+                    $this->field('item', '物料', 'select', ['options' => $this->items()]),
+                    $this->field('supplier', '供应商', 'select', ['options' => $this->options($this->db->rows(
+                        "SELECT id,code,name FROM parties WHERE org_id=? AND kind IN ('supplier','both') ORDER BY code", [$this->scope->org]), 'code', 'name')]),
+                    $this->field('revision', '方案版本'), $this->dateField('effective_on', '生效日期'),
+                    $this->field('checks', '抽检项目', 'rows', ['fields' => [
+                        $this->field('name', '抽检项'), $this->field('unit', '测量单位'),
+                        $this->field('low', '接收下限', 'number', ['step' => '0.001']),
+                        $this->field('high', '接收上限', 'number', ['step' => '0.001']),
+                    ]]),
+                ]);
+            }
+            if ($this->scope->can('admin')) {
+                $sites = $this->db->rows('SELECT id,code,name FROM network_sites WHERE org_id=? ORDER BY code', [$this->scope->org]);
+                if ($sites !== []) {
+                    $officers = $this->db->rows("SELECT DISTINCT u.id,u.name,u.email FROM memberships m JOIN users u ON u.id=m.user_id
+                        WHERE m.org_id=? AND m.enabled=1 AND m.role IN ('quality','admin') ORDER BY u.name,u.id", [$this->scope->org]);
+                    $forms[] = $this->form('工厂质量处置授权', 'authorize-quality-officer', [
+                        $this->field('site', '工厂', 'select', ['options' => $this->options($sites, 'code', 'name')]),
+                        $this->field('user', '质量人员', 'select', ['options' => $this->options($officers, 'name', 'email')]),
+                        $this->field('mode', '权限', 'select', ['options' => ['allow'=>'允许处置','revoke'=>'撤销授权']]),
+                    ]);
+                }
+            }
+            return ['title' => '质量检验', 'forms' => $forms, 'tables' => [
                 $this->listTable('检验单', ['id' => '检验单号', 'lot_code' => '批号', 'source_kind' => '来源', 'qty_milli' => '总数量',
                     'pending_milli' => '待检', 'state' => '状态', 'version' => '版本'], $quality->cases($before), 'quality'),
             ]];
@@ -396,28 +427,54 @@ final class OperationsWorkspace extends WorkspaceScreen
         }
         unset($decision);
         $forms = [];
+        $measurements = [];
+        foreach ($record['plan']['checks'] ?? [] as $i => $c) {
+            $label = $c['name'] . '（' . WebView::scaled($c['low'], 3) . ' 至 ' . WebView::scaled($c['high'], 3) . ' ' . $c['unit'] . '）';
+            $measurements[] = $this->field('measurements[' . $i . ']', $label, 'number', ['step' => '0.001']);
+        }
         if ($this->scope->can('quality') && $record['state'] !== 'completed') {
             $quantities = [$this->quantityField('accepted', '放行数量', true), $this->quantityField('rejected', '拒收数量', true)];
             if ($record['source_kind'] !== 'purchase') {
                 $quantities[] = $this->quantityField('rework', '返工数量', true);
+            } else {
+                $quantities[] = $this->quantityField('quarantine', '隔离数量', true);
             }
             $forms[] = $this->requestForm('提交检验判定', 'decide-inspection', [
+                ...$measurements,
                 ...$quantities, $this->dateField('measured_on', '检验日期'), $this->field('reason', '检验依据'),
             ], ['id' => $id, 'version' => $record['version']], '可分批判定。每次提交须核对当期版本和剩余待检数量。');
+        }
+        if ($this->scope->can('quality') && $record['source_kind'] === 'purchase') {
+            $fields = [$this->quantityField('quantity', '处置数量'), $this->dateField('posted_on', '处置日期'), $this->field('reason', '审批依据')];
+            if ((int) $record['held']['isolated'] > 0) {
+                $forms[] = $this->requestForm('处置隔离库存', 'dispose-quarantine', [
+                    $this->field('method', '处置方式', 'select', ['options' => ['rework'=>'转返工','scrap'=>'报废','conditional'=>'有条件放行']]), ...$fields,
+                ], ['id' => $id]);
+            }
+            if ((int) $record['held']['rework'] > 0) {
+                $forms[] = $this->requestForm('返工复检放行', 'dispose-quarantine', [...$measurements, ...$fields], ['id'=>$id,'method'=>'reinspect']);
+            }
         }
         return ['title' => '检验单 #' . $id, 'parent' => ['quality', '质量检验'],
             'forms' => $forms,
             'links' => [$this->link('批次与库存流水', 'inventory', (int) $record['lot_id'])],
             'quality_summary' => ['status' => $record['state'] === 'pending' ? '待检' : WebView::state($record['state']),
-                'released' => WebView::scaled($record['accepted_milli'], 3) . ' ' . $record['base_uom'],
+                'released' => WebView::scaled($record['released_milli'], 3) . ' ' . $record['base_uom'],
                 'deliverable' => WebView::scaled($record['deliverable_milli'], 3) . ' ' . $record['base_uom']],
             'details' => ['批号' => $record['lot_code'], '物料' => $record['item_name'], '状态' => WebView::state($record['state']),
                 '质检规则版本' => $record['rule_version'] ?? Extensions::QUALITY_DEFAULT,
+                '来料抽检方案' => $record['plan']['revision'] ?? '无指定方案',
+                '初检隔离' => WebView::scaled($record['quarantine_milli'], 3),
+                '仍在隔离' => WebView::scaled($record['held']['isolated'], 3),
                 '当前版本' => $record['version'], '待检' => WebView::scaled($record['pending_milli'], 3),
                 '合格' => WebView::scaled($record['accepted_milli'], 3), '拒收' => WebView::scaled($record['rejected_milli'], 3),
                 '返工' => WebView::scaled($record['rework_milli'], 3)],
-            'tables' => [$this->table('判定记录', ['version' => '版本', 'accepted_milli' => '合格', 'rejected_milli' => '拒收',
-                'rework_milli' => '返工', 'reason' => '依据', 'measured_on' => '检验日期', 'actor' => '判定人', 'rework_order_id' => '关联返工'], $decisions)]];
+            'tables' => [$this->table('判定记录', ['version' => '版本', 'accepted_milli' => '合格', 'quarantine_milli' => '隔离', 'rejected_milli' => '拒收',
+                'rework_milli' => '返工', 'reason' => '依据', 'measured_on' => '检验日期', 'actor' => '判定人', 'rework_order_id' => '关联返工'], $decisions),
+                $this->table('抽检实测记录', ['version' => '判定版本', 'name' => '抽检项', 'unit' => '单位', 'low_milli' => '下限',
+                    'high_milli' => '上限', 'value_milli' => '实测', 'result' => '结果'], $record['samples']),
+                $this->table('处置流水', ['id'=>'处置号','label'=>'方式','qty_milli'=>'数量','approver'=>'审批人','posted_on'=>'日期',
+                    'reason'=>'依据','readings'=>'复检值'], $record['dispositions'])]];
     }
 
     private function shipments(?int $id, int $before, ?int $customer): array
@@ -432,10 +489,18 @@ final class OperationsWorkspace extends WorkspaceScreen
         $shipment = $shipping->shipment($id);
         $rows = $this->scope->can('quality', 'warehouse', 'production', 'finance', 'planner', 'buyer')
             ? $this->scopeLinks($shipment['lines'], 'lot_id', 'inventory') : $shipment['lines'];
-        return ['title' => $shipment['number'], 'parent' => ['shipments', '出库交付'],
+        $forms = [];
+        $unsigned = array_filter($shipment['lines'], static fn(array $line): bool => $line['signed_on'] === null);
+        if ($unsigned !== [] && $this->scope->can('sales','warehouse')) {
+            $forms[] = $this->requestForm('登记客户签收','sign-delivery', [
+                $this->field('line','发运行','select',['options'=>$this->options($unsigned,'id','lot_code')]),
+                $this->dateField('signed_on','签收日期'), $this->field('proof','签收凭证'),
+            ]);
+        }
+        return ['title' => $shipment['number'], 'parent' => ['shipments', '出库交付'],'forms'=>$forms,
             'details' => ['客户' => $shipment['customer'], '交付日期' => $shipment['dispatched_on']],
             'tables' => [$this->table('交货明细', ['order_number' => '销售单号', 'item_code' => '物料', 'lot_code' => '批号', 'lot_id' => '库存记录',
-                'qty_milli' => '实发数量', 'revenue_minor' => '销售金额', 'cogs_minor' => '销售成本'], $rows)]];
+                'qty_milli' => '实发数量', 'signed_on'=>'签收日期','proof'=>'凭证','revenue_minor' => '销售金额', 'cogs_minor' => '销售成本'], $rows)]];
     }
 
     private function shipmentForms(?int $customer): array
